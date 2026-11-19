@@ -93,6 +93,45 @@ jobs:
       - name: Run live tests
         run: pnpm run test:live
 
+  example:
+    name: Next.js example
+    # The upload handler needs the bucket token at build time, which forks do not get.
+    if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request'
+    needs: static
+    runs-on: ubuntu-latest
+    env:
+      UPSTASH_BLOB_TOKEN: ${{ secrets.UPSTASH_BLOB_TOKEN }}
+    steps:
+      - name: Setup repo
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            examples/nextjs/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm run build
+
+      # The example installs the package from this checkout's build, so it runs after the build.
+      - name: Install example
+        run: pnpm install --frozen-lockfile
+        working-directory: examples/nextjs
+
+      - name: Build example
+        run: pnpm run build
+        working-directory: examples/nextjs
+
   node:
     name: Node ${{ matrix.node }} import
     needs: static

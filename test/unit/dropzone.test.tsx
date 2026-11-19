@@ -1075,3 +1075,112 @@ test('an empty image gets no preview, and the hidden input takes no place in the
   expect(z.current.uploads[1]!.preview).toBeString();
   expect(z.input.style.position).toBe('absolute');
 });
+
+/* --------------------------------------------------- second review round -- */
+
+test('an empty file is refused on the drop, as the route would, and takes no maxFiles place', async () => {
+  mount();
+  const onError = mock();
+  const z = await render(() => useDropzone(url, { autoUpload: false, maxFiles: 2, onError }));
+  await flush();
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('empty.png', 0), png('a.png'), png('b.png')]) }));
+  await until(() => z.current.uploads.length === 3, 'three');
+  expect(z.current.uploads.map((u) => [u.status, u.error?.code])).toEqual([
+    ['error', 'empty_body'],
+    ['idle', undefined],
+    ['idle', undefined],
+  ]);
+  expect(z.current.uploads[0]!.error!.message).toBe('The file is empty');
+  expect(z.current.uploads[0]!.retry()).toBe(false);
+  expect(onError).toHaveBeenCalledTimes(1);
+  await on(() => z.current.startIdle());
+  await until(() => z.current.blobs.length === 2, 'two done');
+  expect(route.begins.map((b) => b.file.name)).toEqual(['a.png', 'b.png']);
+});
+
+test('an empty file is refused even before the route has served its limits, and never sent', async () => {
+  mount();
+  let answer!: () => void;
+  const gate = new Promise<void>((resolve) => (answer = resolve));
+  const served = route.GET!;
+  route.GET = async (request) => {
+    await gate;
+    return served(request);
+  };
+  const z = await render(() => useDropzone(url, { maxFiles: 1 }));
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([new File([], 'empty', { type: 'image/png' }), png('a.png')]) }));
+  await until(() => z.current.uploads.length === 2, 'two');
+  expect(z.current.uploads[0]!.error?.code).toBe('empty_body');
+  expect(z.current.uploads[0]!.error?.message).not.toMatch(/^Empty /);
+  answer();
+  await until(() => z.current.blobs.length === 1, 'a done');
+  expect(route.begins.map((b) => b.file.name)).toEqual(['a.png']);
+});
+
+test('a held file refused once the limits arrive reports under its row id, and is never sent', async () => {
+  mount();
+  let answer!: () => void;
+  const gate = new Promise<void>((resolve) => (answer = resolve));
+  const served = route.GET!;
+  route.GET = async (request) => {
+    await gate;
+    return served(request);
+  };
+  const errors: string[] = [];
+  const z = await render(() => useDropzone(url, { autoUpload: false, onError: (r) => void errors.push(r.id) }));
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('big.png', 5000), png('a.png')]) }));
+  await until(() => z.current.uploads.length === 2, 'two held');
+  expect(z.current.uploads.map((u) => u.status)).toEqual(['idle', 'idle']);
+  const ids = z.current.uploads.map((u) => u.id);
+  answer();
+  await until(() => z.current.constraints !== undefined, 'limits');
+  await on(() => z.current.startIdle());
+  await until(() => z.current.blobs.length === 1, 'a done');
+  expect(z.current.uploads.map((u) => [u.id, u.status, u.error?.code])).toEqual([
+    [ids[0], 'error', 'too_large'],
+    [ids[1], 'done', undefined],
+  ]);
+  expect(errors).toEqual([ids[0]!]);
+  expect(route.begins.map((b) => b.file.name)).toEqual(['a.png']);
+});
+
+test('retry() does not take a failed upload past maxFiles, one at a time or in a loop', async () => {
+  mount();
+  const failing = new Set(['a.png', 'c.png']);
+  const post = route.POST;
+  route.POST = async (request) => {
+    const body = (await request.clone().json()) as any;
+    if (body.phase === 'begin' && failing.has(body.file.name)) {
+      return new Response(JSON.stringify({ code: 'forbidden', message: 'no', status: 403 }), { status: 403, headers: { 'content-type': 'application/json' } });
+    }
+    return post(request);
+  };
+  const z = await render(() => useDropzone(url, { maxFiles: 1 }));
+  await flush();
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('a.png')]) }));
+  await until(() => z.current.uploads[0]?.status === 'error', 'a failed');
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('b.png')]) }));
+  await until(() => z.current.uploads[1]?.status === 'done', 'b done');
+  failing.clear();
+  let retried = true;
+  await on(() => (retried = z.current.uploads[0]!.retry()));
+  expect(retried).toBe(false);
+  await flush();
+  expect(z.current.uploads.map((u) => u.status)).toEqual(['error', 'done']);
+  expect(z.current.blobs).toHaveLength(1);
+
+  // Two failed rows and room for one: a retry loop revives only the first.
+  failing.add('a.png').add('c.png');
+  await on(() => z.current.clear(z.current.uploads[1]!.id));
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('c.png')]) }));
+  await until(() => z.current.uploads[1]?.status === 'error', 'c failed');
+  failing.clear();
+  const answers: boolean[] = [];
+  await on(() => {
+    for (const u of z.current.uploads) answers.push(u.retry());
+  });
+  expect(answers).toEqual([true, false]);
+  await until(() => z.current.blobs.length === 1, 'one done');
+  await flush();
+  expect(z.current.uploads.map((u) => u.status)).toEqual(['done', 'error']);
+});

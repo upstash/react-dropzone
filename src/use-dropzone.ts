@@ -67,9 +67,11 @@ async function validate(validator: Validator | undefined, file: File): Promise<B
   return new BlobError('invalid_input', { message: list.map((e) => e.message).join('; '), cause: list });
 }
 
-/** What the route would refuse, refused on the drop: an unreadable entry, the type, the size. */
+/** What the route would refuse, refused on the drop: an unreadable entry, an empty file, the type, the size. */
 function refusal(file: File, constraints: { contentTypes?: readonly string[]; maxSize?: number } | undefined): BlobError | undefined {
   if (UNREADABLE.has(file)) return new BlobError('invalid_input', { message: `could not read ${file.name}`, cause: UNREADABLE.get(file) });
+  // The route refuses an empty file whatever its limits, so this one needs no answer from its GET.
+  if (file.size === 0) return new BlobError('empty_body', { message: 'the file is empty' });
   const contentTypes = constraints?.contentTypes;
   if (typeAllowed(file.type, contentTypes) === false) {
     return new BlobError('content_type_not_allowed', {
@@ -113,10 +115,18 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
     const id = held.current.get(record.id);
     return id ? { ...record, id } : record;
   };
+  // Failed uploads retried since the last render: they hold a maxFiles place before it shows them.
+  const revived = useRef(new Set<string>());
   const inner = useUpload(route, {
     ...options,
-    onDone: (record: any) => opts.current.onDone?.(named(record)),
-    onError: (record: any) => opts.current.onError?.(named(record)),
+    onDone: (record: any) => {
+      revived.current.delete(record.id);
+      opts.current.onDone?.(named(record));
+    },
+    onError: (record: any) => {
+      revived.current.delete(record.id);
+      opts.current.onError?.(named(record));
+    },
   });
   const innerRef = useRef(inner);
   innerRef.current = inner;
@@ -144,7 +154,19 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
     const seen = new Set<string>();
     const add = (found: AnyRecord) => {
       seen.add(found.id);
-      const record = named(found);
+      let record = named(found);
+      // A retry takes a place under maxFiles again, so it waits for one.
+      if (record.status === 'error' && !LOCAL.has(found)) {
+        const retry = found.retry;
+        record = {
+          ...record,
+          retry: () => {
+            if (room(opts.current) <= 0 || !retry()) return false;
+            revived.current.add(found.id);
+            return true;
+          },
+        };
+      }
       const file = record.file;
       // An empty file is no image: its URL would render as a broken one.
       if (!file.type.startsWith('image/') || file.size === 0 || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
@@ -279,7 +301,7 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
     let live = 0;
     for (const slot of slots.current) {
       const s = slot.local?.status ?? status.get(slot.id);
-      if (!s || !SETTLED.has(s)) live++;
+      if (!s || !SETTLED.has(s) || (s === 'error' && revived.current.has(slot.id))) live++;
     }
     return Math.max(0, o.maxFiles - live);
   };
@@ -337,10 +359,15 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
     if (at.length === 0) return;
     openBatch();
     const next = [...slots.current];
-    const records = sendAll(
-      at.map((i) => next[i]!.local!.file),
-      at.map((i) => next[i]!.id),
+    // Checked again now that the limits may have arrived, so a refusal keeps the row's id.
+    const refused = at.map((i) => refusal(next[i]!.local!.file, innerRef.current.constraints));
+    const going = at.filter((_, j) => !refused[j]);
+    const sent = sendAll(
+      going.map((i) => next[i]!.local!.file),
+      going.map((i) => next[i]!.id),
     );
+    let k = 0;
+    const records = at.map((i, j) => (refused[j] ? localRecord(next[i]!.local!.file, 'error', refused[j], no, next[i]!.id) : sent[k++]!));
     const failed: FailedUpload[] = [];
     at.forEach((i, j) => {
       const record = records[j]!;

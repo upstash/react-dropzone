@@ -131,7 +131,7 @@ Swap the import and delete the upload code:
 - `accept`, `maxSize` and `minSize` are gone from the client: the route's `constraints` are the
   limits, served by its `GET` and applied to the drop, the drag state and the picker's `accept`.
 - `acceptedFiles` and `fileRejections` become one array, `uploads`, in drop order. A refused file
-  (wrong type, too big, over `maxFiles`, failed `validator`) is a record with `status: 'error'`.
+  (empty, wrong type, too big, over `maxFiles`, failed `validator`) is a record with `status: 'error'`.
 - The prop getters, `open`, `rootRef`, `inputRef`, the drag, focus and dialog flags, paste, folder
   drops and keyboard activation work as they do there.
 
@@ -145,7 +145,7 @@ Each record in `uploads` holds:
 | `percent`, `loaded`, `total` | Progress of this file. |
 | `pending` | Queued, uploading, finishing or paused. |
 | `blob` | On `'done'`: the stored blob (`path`, `url`, `size`, `contentType`, ...) and `data`, what `onUploadComplete` returned. |
-| `error` | On `'error'`: a `BlobError` with a `code` (`content_type_not_allowed`, `too_large`, `invalid_input`, `unauthorized`, ...) and a readable `message`. |
+| `error` | On `'error'`: a `BlobError` with a `code` (`content_type_not_allowed`, `too_large`, `empty_body`, `invalid_input`, `unauthorized`, ...) and a readable `message`. |
 | `preview` | For non-empty image files: an object URL to show the image, revoked when the record is cleared or the hook unmounts. |
 | `cancel()`, `retry()`, `pause()`, `resume()` | Each returns whether it did anything. Only uploads over the route's multipart threshold (16 MB unless the route says otherwise) can pause. |
 
@@ -159,7 +159,7 @@ Everything `useUpload` from `@upstash/blob/react` takes, plus:
 | `autoUpload` | `true` | When `false`, dropped files wait as `'idle'` until `startIdle()`. |
 | `fullPage` | `false` | The whole window is the drop target. The root element stays the click and keyboard target. |
 | `onChange` | | `(blobs) => void`, whenever the set of finished uploads changes. |
-| `maxFiles` | `0` | Most files the list holds at once, failed and canceled ones not counted. `0` is no limit. |
+| `maxFiles` | `0` | Most files the list holds at once, failed and canceled ones not counted. `0` is no limit. `retry()` on a failed upload answers `false` while the list is full. |
 | `multiple` | `true` | `false` takes one file per drop or pick. |
 | `validator` | | `(file) => null \| string \| { code, message }`, may be async. `null`, `undefined`, `true` or `[]` accepts the file; `false`, a message, or `{ code, message }` (or a list of them) refuses it. The record's `error.code` is `invalid_input`, and `error.cause` is the list of `{ code, message }` returned, so `error.cause[0].code` is your own code. |
 | `disabled`, `noClick`, `noKeyboard`, `noDrag`, `noPaste` | `false` | Turn off one way in. |
@@ -265,7 +265,9 @@ Drag state and drops work anywhere on the page; the button opens the picker.
 - Types are checked on the drop against the route's served `contentTypes`, read as the route reads
   them (`image/jpg` is `image/jpeg`, a file with no type is `application/octet-stream`), and sizes
   against its `maxSize`, for held files too. Before the route's `GET` answers, files are sent and
-  the route decides. The route checks again either way.
+  the route decides; a file held before then is checked when `startIdle()` sends it. The route
+  checks again either way.
+- An empty file is refused on the drop (`empty_body`), limits or not: the route never takes one.
 - A file in a dropped folder that the browser cannot read is listed as refused (`invalid_input`)
   under its name; the rest of the drop still lands.
 - Clicks on a button, link or input inside the root are left to that control, so a cancel button in

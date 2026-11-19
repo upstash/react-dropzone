@@ -2,7 +2,7 @@
 // A styled dropzone on top of the headless useDropzone: the drop area and the upload list.
 // Copy this file and restyle it; everything it shows comes from the hook's result.
 import type { DropzoneResult, DropzoneUpload } from '@upstash/react-dropzone';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 
 type Props<R> = {
   /** What `useDropzone()` returned. */
@@ -54,11 +54,13 @@ const REFUSED = new Set(['content_type_not_allowed', 'too_large', 'empty_body', 
 export function UploadRow<R>({ upload: u, onRemove }: { upload: DropzoneUpload<R>; onRemove: () => void }) {
   const failed = u.status === 'error';
   const settled = u.status === 'done' || u.status === 'error' || u.status === 'canceled';
+  // An image type the browser cannot draw (HEIC, TIFF) shows the file icon, not a broken image.
+  const [undrawable, setUndrawable] = useState(false);
 
   return (
     <li className="flex items-center gap-3 px-3 py-2.5">
       <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-zinc-100 text-zinc-400 dark:bg-zinc-800 dark:text-zinc-500">
-        {u.preview ? <img src={u.preview} alt="" className="size-full object-cover" /> : <FileIcon />}
+        {u.preview && !undrawable ? <img src={u.preview} alt="" className="size-full object-cover" onError={() => setUndrawable(true)} /> : <FileIcon />}
       </div>
 
       <div className="min-w-0 flex-1">

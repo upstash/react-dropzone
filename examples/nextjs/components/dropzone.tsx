@@ -49,7 +49,7 @@ export function Dropzone<R>({ zone, label = 'Drop files here, or click to choose
 }
 
 // Refusals: sending the same file again cannot help.
-const REFUSED = new Set(['content_type_not_allowed', 'too_large', 'invalid_input', 'unauthorized', 'forbidden']);
+const REFUSED = new Set(['content_type_not_allowed', 'too_large', 'empty_body', 'invalid_input', 'unauthorized', 'forbidden']);
 
 export function UploadRow<R>({ upload: u, onRemove }: { upload: DropzoneUpload<R>; onRemove: () => void }) {
   const failed = u.status === 'error';

@@ -146,7 +146,7 @@ Each record in `uploads` holds:
 | `pending` | Queued, uploading, finishing or paused. |
 | `blob` | On `'done'`: the stored blob (`path`, `url`, `size`, `contentType`, ...) and `data`, what `onUploadComplete` returned. |
 | `error` | On `'error'`: a `BlobError` with a `code` (`content_type_not_allowed`, `too_large`, `invalid_input`, `unauthorized`, ...) and a readable `message`. |
-| `preview` | For image files: an object URL to show the image, revoked when the record is cleared or the hook unmounts. |
+| `preview` | For non-empty image files: an object URL to show the image, revoked when the record is cleared or the hook unmounts. |
 | `cancel()`, `retry()`, `pause()`, `resume()` | Each returns whether it did anything. Only uploads over the route's multipart threshold (16 MB unless the route says otherwise) can pause. |
 
 ## Options
@@ -161,7 +161,7 @@ Everything `useUpload` from `@upstash/blob/react` takes, plus:
 | `onChange` | | `(blobs) => void`, whenever the set of finished uploads changes. |
 | `maxFiles` | `0` | Most files the list holds at once, failed and canceled ones not counted. `0` is no limit. |
 | `multiple` | `true` | `false` takes one file per drop or pick. |
-| `validator` | | `(file) => null \| string \| { message }`, may be async. Anything but `null` refuses the file. |
+| `validator` | | `(file) => null \| string \| { code, message }`, may be async. `null`, `undefined`, `true` or `[]` accepts the file; `false`, a message, or `{ code, message }` (or a list of them) refuses it. The record's `error.code` is `invalid_input`, and `error.cause` is the list of `{ code, message }` returned, so `error.cause[0].code` is your own code. |
 | `disabled`, `noClick`, `noKeyboard`, `noDrag`, `noPaste` | `false` | Turn off one way in. |
 | `noDragEventsBubbling` | `false` | Keep drag events from reaching a parent dropzone. |
 | `preventDropOnDocument` | `true` | Stop a file dropped beside the zone from opening in the tab. |
@@ -182,7 +182,7 @@ Everything `useUpload` from `@upstash/blob/react` takes, plus:
 | `isDragActive`, `isDragAccept`, `isDragReject` | A file drag is over the zone, and whether the route would take it (type and `maxFiles`; size is only known on the drop). With a `validator`, neither accept nor reject until the drop. |
 | `isFocused`, `isFileDialogActive` | |
 | `open()` | Opens the file picker. |
-| `startIdle(id?)` | Sends one held upload, or all of them. |
+| `startIdle(id?)` | Sends one held upload, or all of them. A sent row keeps its `id`. |
 | `start({ files, input })` | Uploads files from anywhere into the same list. |
 | `clear(id?)` | Removes one record, or all. A running upload keeps going. |
 | `accept`, `constraints` | What the route serves. |
@@ -262,9 +262,12 @@ Drag state and drops work anywhere on the page; the button opens the picker.
 
 ## Notes
 
-- Types are checked on the drop against the route's served `contentTypes`, sizes against its
-  `maxSize`. Before the route's `GET` answers, files are sent and the route decides. The route
-  checks again either way.
+- Types are checked on the drop against the route's served `contentTypes`, read as the route reads
+  them (`image/jpg` is `image/jpeg`, a file with no type is `application/octet-stream`), and sizes
+  against its `maxSize`, for held files too. Before the route's `GET` answers, files are sent and
+  the route decides. The route checks again either way.
+- A file in a dropped folder that the browser cannot read is listed as refused (`invalid_input`)
+  under its name; the rest of the drop still lands.
 - Clicks on a button, link or input inside the root are left to that control, so a cancel button in
   the upload list does not also open the picker.
 - The package is marked `'use client'` and touches no browser global on import, so it is safe to

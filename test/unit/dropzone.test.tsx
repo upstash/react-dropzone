@@ -1,6 +1,6 @@
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from 'bun:test';
-import { act, StrictMode } from 'react';
+import { act, StrictMode, useState } from 'react';
 import { BlobError, dropzoneHooks, useDropzone, type DropzoneResult } from '../../src/index.ts';
 import type { UploadRoute } from '@upstash/blob';
 import { AutoXhr, dirEntry, fakeRoute, fire, HeldXhr, installRoutes, installXhr, textTransfer, transfer, type FakeRoute } from '../helpers/fakes.ts';
@@ -738,4 +738,340 @@ test('importing on the server touches no DOM global, and the hook renders to a s
   expect(code).toBe(0);
   expect(out).toContain('role="presentation"');
   expect(out).toContain('type="file"');
+});
+
+/* ------------------------------------------------------- the route's view -- */
+
+// The installed @upstash/blob ships its source; its route-side type check is the reference.
+const BLOB_SRC = new URL('../../node_modules/@upstash/blob/src/server/', import.meta.url);
+
+test('the drop and drag checks never refuse a type the installed route accepts', async () => {
+  const { typeAllowed } = await import('../../src/files.ts');
+  const sniff: any = await import(new URL('sniff.ts', BLOB_SRC).pathname);
+  const source = await Bun.file(new URL('sniff.ts', BLOB_SRC).pathname).text();
+  const table = source.slice(source.indexOf('const ALIASES'), source.indexOf('};', source.indexOf('const ALIASES')));
+  const spellings = [...table.matchAll(/'([^']+)'/g)].map((m) => m[1]!);
+  expect(spellings).toContain('application/x-zip-compressed');
+  const types = [...spellings, '', 'IMAGE/JPG; q=1', 'text/plain', 'application/pdf', 'application/octet-stream'];
+  const lists = [...spellings.map((t) => [t]), ['image/*'], ['video/*'], ['audio/*'], ['application/octet-stream'], ['application/zip', 'application/gzip', 'application/x-rar-compressed'], ['text/plain']];
+  for (const list of lists) {
+    const served: string[] = sniff.expandContentTypes(list);
+    for (const type of types) {
+      // The route reads an empty type as application/octet-stream (readFile in handle-upload.ts).
+      const declared = type ? type.toLowerCase().split(';')[0]!.trim() : 'application/octet-stream';
+      let routeTakes = true;
+      try {
+        sniff.checkContentType(declared, undefined, served);
+      } catch {
+        routeTakes = false;
+      }
+      expect([list, type, typeAllowed(type, served)]).toEqual([list, type, routeTakes]);
+    }
+  }
+});
+
+test('a drop and a drag take the spellings and the empty type the route takes', async () => {
+  mount({ contentTypes: ['application/zip', 'application/gzip', 'video/x-msvideo', 'application/octet-stream'] });
+  const z = await render(() => useDropzone(url));
+  await flush();
+  const zip = new File(['PK'], 'a.zip', { type: 'application/x-zip-compressed' });
+  const gz = new File(['x'], 'b.gz', { type: 'application/x-gzip' });
+  const avi = new File(['x'], 'c.avi', { type: 'video/avi' });
+  const bare = new File(['x'], 'noext');
+  await on(() => fire(z.root, 'dragenter', { dataTransfer: transfer([zip, gz, avi]) }));
+  expect(z.current.isDragReject).toBe(false);
+  await on(() => fire(z.root, 'dragleave', { dataTransfer: transfer([zip]) }));
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([zip, gz, avi, bare]) }));
+  // All four reach the route (this fake one compares types without aliases, so its answer is moot).
+  await until(() => route.begins.length === 4, 'four begins');
+  expect(route.begins.map((b) => b.file.name)).toEqual(['a.zip', 'b.gz', 'c.avi', 'noext']);
+});
+
+test('a file with no type is refused, with a message that does not open with its name, only when the route would refuse it', async () => {
+  mount();
+  const z = await render(() => useDropzone(url, { validator: (f) => f.name !== 'nope' }));
+  await flush();
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([new File(['x'], 'noext'), new File(['x'], 'nope', { type: 'image/png' })]) }));
+  await until(() => z.current.uploads.length === 2, 'two');
+  const [bare, nope] = z.current.uploads;
+  expect(bare!.error?.code).toBe('content_type_not_allowed');
+  expect(bare!.error?.message).not.toMatch(/^Noext/);
+  expect(bare!.error?.message).toContain('no type');
+  expect(nope!.error?.message).not.toMatch(/^Nope/);
+});
+
+/* ------------------------------------------------------ held files' size -- */
+
+test('autoUpload: false refuses an oversized file on the drop, as a sent one is, and it takes no maxFiles place', async () => {
+  mount();
+  const z = await render(() => useDropzone(url, { autoUpload: false, maxFiles: 2 }));
+  await flush();
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('big.png', 5000), png('a.png'), png('b.png')]) }));
+  await until(() => z.current.uploads.length === 3, 'three');
+  expect(z.current.uploads.map((u) => [u.status, u.error?.code])).toEqual([
+    ['error', 'too_large'],
+    ['idle', undefined],
+    ['idle', undefined],
+  ]);
+  // The message useUpload gives the same file sent through start().
+  await on(() => z.current.start({ files: [png('big.png', 5000)] }));
+  expect(z.current.uploads[3]!.error!.message).toBe(z.current.uploads[0]!.error!.message);
+});
+
+/* ------------------------------------------------------------- big drops -- */
+
+test('a drop of thousands of files lands in drop order without a quadratic start', async () => {
+  mount({}, HeldXhr);
+  const z = await render(() => useDropzone(url));
+  await flush();
+  const files = Array.from({ length: 3000 }, (_, i) => png(`${i}.png`, 1));
+  const t0 = performance.now();
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer(files) }));
+  await until(() => z.current.uploads.length === 3000, 'all listed');
+  const took = performance.now() - t0;
+  expect(z.current.uploads.map((u) => u.file.name)).toEqual(files.map((f) => f.name));
+  expect(took).toBeLessThan(1000);
+  await on(() => z.current.clear());
+});
+
+test('startIdle() of thousands of held files sends them without a quadratic start, ids kept', async () => {
+  mount({}, HeldXhr);
+  const z = await render(() => useDropzone(url, { autoUpload: false }));
+  await flush();
+  const files = Array.from({ length: 3000 }, (_, i) => png(`${i}.png`, 1));
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer(files) }));
+  await until(() => z.current.uploads.length === 3000, 'all held');
+  const ids = z.current.uploads.map((u) => u.id);
+  const t0 = performance.now();
+  await on(() => z.current.startIdle());
+  const took = performance.now() - t0;
+  expect(z.current.uploads.every((u) => u.status !== 'idle')).toBe(true);
+  expect(z.current.uploads.map((u) => u.id)).toEqual(ids);
+  expect(took).toBeLessThan(1000);
+  await on(() => z.current.clear());
+});
+
+test('a function input still reaches the route per file when files share a start', async () => {
+  mount();
+  const z = await render(() => useDropzone<UploadRoute<{ folder: string }, unknown>>(url, { input: (file) => ({ folder: file.name.startsWith('a') ? 'a' : 'b' }) }) as unknown as Zone);
+  await flush();
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('a1.png'), png('a2.png'), png('b1.png'), png('a3.png')]) }));
+  await until(() => route.begins.length === 4, 'four begins');
+  const sent = Object.fromEntries(route.begins.map((b) => [b.file.name, b.input.folder]));
+  expect(sent).toEqual({ 'a1.png': 'a', 'a2.png': 'a', 'b1.png': 'b', 'a3.png': 'a' });
+  expect(z.current.uploads.map((u) => u.file.name)).toEqual(['a1.png', 'a2.png', 'b1.png', 'a3.png']);
+});
+
+/* ------------------------------------------------------------ text drags -- */
+
+test('drags of text are never prevented or consumed, on the zone or with fullPage', async () => {
+  mount();
+  for (const fullPage of [false, true]) {
+    const parent = mock();
+    document.addEventListener('dragover', parent);
+    const z = await render(() => useDropzone(url, { fullPage, noDragEventsBubbling: true, preventDropOnDocument: true }));
+    const area = document.createElement('textarea');
+    (fullPage ? document.body : z.root).append(area);
+    for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) {
+      let e!: Event;
+      await on(() => (e = fire(area, type, { dataTransfer: textTransfer() })));
+      expect([fullPage, type, e.defaultPrevented]).toEqual([fullPage, type, false]);
+    }
+    expect(parent).toHaveBeenCalledTimes(1);
+    document.removeEventListener('dragover', parent);
+    await z.unmount();
+  }
+});
+
+/* ------------------------------------------------------- the file dialog -- */
+
+test('open() without a user gesture does not mark the dialog open, and a stuck dialog flag never blocks a drop', async () => {
+  mount();
+  const z = await render(() => useDropzone(url));
+  await flush();
+  z.input.click = () => {};
+  const nav = navigator as any;
+  const had = Object.getOwnPropertyDescriptor(nav, 'userActivation');
+  Object.defineProperty(nav, 'userActivation', { value: { isActive: false }, configurable: true });
+  try {
+    await on(() => z.current.open());
+    expect(z.current.isFileDialogActive).toBe(false);
+  } finally {
+    if (had) Object.defineProperty(nav, 'userActivation', had);
+    else delete nav.userActivation;
+  }
+  // A picker that never reports back (no cancel, no focus).
+  await on(() => z.current.open());
+  expect(z.current.isFileDialogActive).toBe(true);
+  await on(() => fire(z.root, 'dragenter', { dataTransfer: transfer([png()]) }));
+  expect(z.current.isDragActive).toBe(true);
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('after.png')]) }));
+  await until(() => z.current.uploads[0]?.status === 'done', 'done');
+  expect(z.current.isFileDialogActive).toBe(false);
+});
+
+/* -------------------------------------------------------------- onChange -- */
+
+test('onChange and blobs change only when the set of finished uploads does', async () => {
+  mount(PNG_ONLY, HeldXhr);
+  const changes: unknown[][] = [];
+  const z = await render(() => useDropzone(url, { onChange: (b) => changes.push(b) }));
+  await flush();
+  const empty = z.current.blobs;
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('a.png'), png('b.png'), png('c.png')]) }));
+  await until(() => HeldXhr.pending.length === 3, 'three PUTs');
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([txt()]) }));
+  await until(() => z.current.uploads.length === 4, 'four');
+  expect(changes).toEqual([]);
+  expect(z.current.blobs).toBe(empty);
+  await act(async () => HeldXhr.pending[0]!.respond());
+  await until(() => z.current.blobs.length === 1, 'one done');
+  expect(changes).toHaveLength(1);
+});
+
+/* ---------------------------------------------- toggles during a drag -- */
+
+test('turning drops off mid-drag resets the drag state, and it works again once back on', async () => {
+  mount();
+  const box: { current?: Zone; set?: (o: any) => void } = {};
+  function Flip() {
+    const [o, set] = useState<any>({});
+    box.set = set;
+    box.current = useDropzone(url, o) as Zone;
+    return <div data-zone {...box.current.getRootProps()} />;
+  }
+  const container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(<Flip />));
+  await flush();
+  const el = container.querySelector('[data-zone]')!;
+  for (const off of [{ disabled: true }, { noDrag: true }, { fullPage: true }]) {
+    await on(() => fire(el, 'dragenter', { dataTransfer: transfer([png()]) }));
+    expect(box.current!.isDragActive).toBe(true);
+    await on(() => box.set!(off));
+    expect([off, box.current!.isDragActive]).toEqual([off, false]);
+    await on(() => box.set!({}));
+    await on(() => fire(el, 'dragenter', { dataTransfer: transfer([png()]) }));
+    await on(() => fire(el, 'dragleave', { dataTransfer: transfer([png()]) }));
+    expect([off, box.current!.isDragActive]).toEqual([off, false]);
+  }
+});
+
+/* ------------------------------------------------------- held ids, batch -- */
+
+test('a held file keeps its id once sent, in the list and in onDone', async () => {
+  mount();
+  const done: string[] = [];
+  const z = await render(() => useDropzone(url, { autoUpload: false, onDone: (r) => void done.push(r.id) }));
+  await flush();
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('a.png'), png('b.png')]) }));
+  await until(() => z.current.uploads.length === 2, 'two');
+  const ids = z.current.uploads.map((u) => u.id);
+  await on(() => z.current.startIdle(ids[0]));
+  await on(() => z.current.startIdle());
+  await until(() => z.current.uploads.every((u) => u.status === 'done'), 'done');
+  expect(z.current.uploads.map((u) => u.id)).toEqual(ids);
+  expect(done.sort()).toEqual([...ids].sort());
+  await on(() => z.current.clear(ids[0]));
+  expect(z.current.uploads.map((u) => u.id)).toEqual([ids[1]!]);
+});
+
+test('startIdle(id) in a loop counts every sent file in progress', async () => {
+  mount(PNG_ONLY, HeldXhr);
+  const z = await render(() => useDropzone(url, { autoUpload: false }));
+  await flush();
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('a.png', 100), png('b.png', 100)]) }));
+  await until(() => z.current.uploads.length === 2, 'two');
+  const ids = z.current.uploads.map((u) => u.id);
+  await on(() => {
+    for (const id of ids) z.current.startIdle(id);
+  });
+  await until(() => HeldXhr.pending.length === 2, 'two PUTs');
+  await act(async () => HeldXhr.pending[0]!.respond());
+  await until(() => z.current.uploads.some((u) => u.status === 'done'), 'one done');
+  expect(z.current.progress).toBe(50);
+});
+
+/* --------------------------------------------------------- unreadable files -- */
+
+test('an unreadable entry in a dropped folder is refused on its own; the rest still land', async () => {
+  mount();
+  const onError = mock();
+  const z = await render(() => useDropzone(url, { onError }));
+  await flush();
+  const folder = dirEntry('photos', [
+    { isFile: true, isDirectory: false, name: '1.png', file: (ok) => ok(png('1.png')) },
+    { isFile: true, isDirectory: false, name: 'locked.png', file: (_ok, fail) => fail(new Error('NotReadableError')) },
+    { isFile: false, isDirectory: true, name: 'gone', createReader: () => ({ readEntries: (_ok, fail) => fail(new Error('NotFoundError')) }) },
+    { isFile: true, isDirectory: false, name: '2.png', file: (ok) => ok(png('2.png')) },
+  ]);
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([folder, png('loose.png')]) }));
+  await until(() => z.current.uploads.length === 5, 'five records');
+  expect(z.current.uploads.map((u) => [u.file.name, u.error?.code])).toEqual([
+    ['1.png', undefined],
+    ['locked.png', 'invalid_input'],
+    ['gone', 'invalid_input'],
+    ['2.png', undefined],
+    ['loose.png', undefined],
+  ]);
+  expect(z.current.uploads[1]!.error!.message).toContain('locked.png');
+  expect(onError).toHaveBeenCalledTimes(2);
+});
+
+/* ---------------------------------------------------------- validator codes -- */
+
+test("a validator's own code is on error.cause", async () => {
+  mount();
+  const z = await render(() =>
+    useDropzone(url, {
+      validator: (f) =>
+        f.name === 'long.png'
+          ? { code: 'name-too-large', message: 'name too long' }
+          : f.name === 'two.png'
+            ? [{ code: 'a', message: 'first' }, { code: 'b', message: 'second' }]
+            : f.name === 'ok.png'
+              ? []
+              : undefined,
+    }),
+  );
+  await flush();
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('long.png'), png('two.png'), png('ok.png'), png('fine.png')]) }));
+  await until(() => z.current.uploads.length === 4, 'four');
+  const [long, two, ok, fine] = z.current.uploads;
+  expect(long!.error!.code).toBe('invalid_input');
+  expect((long!.error!.cause as any)[0].code).toBe('name-too-large');
+  expect((two!.error!.cause as any).map((e: any) => e.code)).toEqual(['a', 'b']);
+  expect([ok!.error, fine!.error]).toEqual([undefined, undefined]);
+});
+
+/* ---------------------------------------------------------- refusal reasons -- */
+
+test('multiple: false with maxFiles: 1 and a full list names maxFiles as the reason', async () => {
+  mount();
+  const z = await render(() => useDropzone(url, { multiple: false, maxFiles: 1 }));
+  await flush();
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('a.png')]) }));
+  await until(() => z.current.uploads[0]?.status === 'done', 'done');
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('b.png')]) }));
+  await until(() => z.current.uploads.length === 2, 'two');
+  expect(z.current.uploads[1]!.error!.message).toContain('at most 1');
+  // Two in one drop on an empty list: one at a time.
+  await on(() => z.current.clear());
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('c.png'), png('d.png')]) }));
+  await until(() => z.current.uploads.length === 2, 'two again');
+  expect(z.current.uploads[1]!.error!.message).toMatch(/one file at a time/i);
+});
+
+/* ------------------------------------------------------------------ polish -- */
+
+test('an empty image gets no preview, and the hidden input takes no place in the layout', async () => {
+  mount();
+  const z = await render(() => useDropzone(url, { autoUpload: false }));
+  await flush();
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('empty.png', 0), png('full.png', 3)]) }));
+  await until(() => z.current.uploads.length === 2, 'two');
+  expect(z.current.uploads[0]!.preview).toBeUndefined();
+  expect(z.current.uploads[1]!.preview).toBeString();
+  expect(z.input.style.position).toBe('absolute');
 });

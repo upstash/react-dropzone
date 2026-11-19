@@ -168,3 +168,17 @@ test('a file the route would refuse is refused on the drop, before anything is s
   expect(await bucket.exists(`${root}notes.txt`)).toBe(false);
   await zone.unmount();
 });
+
+test('a file with no type uploads to a route that lists application/octet-stream', async () => {
+  const zone = await renderZone();
+  await until(() => zone.current.accept !== '', 5_000, 'served accept');
+  const body = bytes(500, 3);
+  await act(async () => {
+    fire(zone.root, 'drop', { dataTransfer: transfer([new File([body], 'noext')]) });
+  });
+  await until(() => zone.current.uploads.length === 1 && !zone.current.isUploading, 60_000, 'the upload');
+  expect(zone.current.uploads[0]!.error).toBeUndefined();
+  expect(zone.current.uploads[0]!.status).toBe('done');
+  expect(await stored(`${root}noext`)).toEqual(body);
+  await zone.unmount();
+}, 90_000);

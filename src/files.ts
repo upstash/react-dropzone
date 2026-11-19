@@ -5,8 +5,9 @@
 const JUNK = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
 
 /**
- * Names the route treats as one type. The route compares the declared type after this mapping, so
- * the drop check does too: refusing an `image/jpg` the route would take is worse than no check.
+ * Names the route treats as one type, as @upstash/blob 0.0.14 has them. The route compares the
+ * declared type after this mapping, so the drop check does too: refusing an `image/jpg` the route
+ * would take is worse than no check. A unit test holds this against the installed package.
  */
 const ALIASES: Record<string, string> = {
   'image/jpg': 'image/jpeg',
@@ -17,10 +18,17 @@ const ALIASES: Record<string, string> = {
   'audio/vnd.wave': 'audio/wav',
   'audio/mp3': 'audio/mpeg',
   'audio/x-flac': 'audio/flac',
+  'audio/x-aac': 'audio/aac',
+  'video/avi': 'video/x-msvideo',
+  'video/msvideo': 'video/x-msvideo',
+  'application/x-gzip': 'application/gzip',
+  'application/x-zip-compressed': 'application/zip',
+  'application/vnd.rar': 'application/x-rar-compressed',
 };
 
+/** The route reads a file with no type as `application/octet-stream`. */
 function canonical(type: string): string {
-  const bare = (type.split(';', 1)[0] ?? '').trim().toLowerCase();
+  const bare = (type.split(';', 1)[0] ?? '').trim().toLowerCase() || 'application/octet-stream';
   return ALIASES[bare] ?? bare;
 }
 
@@ -48,9 +56,19 @@ export function draggedTypes(data: DataTransfer | null | undefined): string[] {
   return Array.from(data?.files ?? [], (file) => file.type);
 }
 
+/** Stand-ins for entries of a drop that could not be read, by the error that stopped them. */
+export const UNREADABLE = new WeakMap<File, unknown>();
+
+function unreadable(name: string, error: unknown): File {
+  const file = new File([], name);
+  UNREADABLE.set(file, error);
+  return file;
+}
+
 /**
  * The files of a drop or paste, folders walked. Entries are taken synchronously, because a
- * DataTransfer is emptied once its event returns; the walk itself can finish later.
+ * DataTransfer is emptied once its event returns; the walk itself can finish later. An entry that
+ * cannot be read is an empty stand-in in UNREADABLE, so the rest of the drop still lands.
  */
 export function readTransfer(data: DataTransfer | null | undefined): Promise<File[]> {
   if (!data) return Promise.resolve([]);
@@ -75,15 +93,20 @@ export function withoutJunk(files: File[]): File[] {
 }
 
 async function walk(dir: FileSystemDirectoryEntry): Promise<File[]> {
-  const reader = dir.createReader();
   const out: File[] = [];
-  // readEntries answers in batches (100 in Chrome) and an empty batch means the end.
-  for (;;) {
-    const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
-    if (batch.length === 0) return out;
-    for (const entry of batch) {
-      if (entry.isDirectory) out.push(...(await walk(entry as FileSystemDirectoryEntry)));
-      else if (entry.isFile) out.push(await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject)));
+  try {
+    const reader = dir.createReader();
+    // readEntries answers in batches (100 in Chrome) and an empty batch means the end.
+    for (;;) {
+      const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
+      if (batch.length === 0) return out;
+      for (const entry of batch) {
+        if (entry.isDirectory) out.push(...(await walk(entry as FileSystemDirectoryEntry)));
+        else if (entry.isFile) out.push(await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject)).catch((e) => unreadable(entry.name, e)));
+      }
     }
+  } catch (e) {
+    // The folder stopped answering: what it gave so far, and the folder itself as unreadable.
+    return [...out, unreadable(dir.name, e)];
   }
 }

@@ -6,14 +6,18 @@ export type IdleUpload = UploadRecordBase & { status: 'idle'; blob?: undefined; 
 
 /** One entry of `uploads`: an upload record, a refused file (`status: 'error'`), or a held file. */
 export type DropzoneUpload<R> = (RecordOf<R> | IdleUpload) & {
-  /** An object URL of the file, for image files only. Revoked when the record is cleared or the hook unmounts. */
+  /** An object URL of the file, for non-empty image files only. Revoked when the record is cleared or the hook unmounts. */
   preview?: string;
 };
 
 /** A stored blob: `blob.data` is what the route's onUploadComplete returned. */
 export type DroppedBlob<R> = DoneRecordOf<R>['blob'];
 
-/** `null`, `undefined` or `true` accepts the file; anything else refuses it with that message. */
+/**
+ * `null`, `undefined`, `true` or `[]` accepts the file. `false`, a message, or `{ code, message }` (or a
+ * list of them) refuses it with `invalid_input`; the list is then the error's `cause`, so
+ * `error.cause[0].code` is the validator's own code.
+ */
 export type ValidatorResult = null | undefined | boolean | string | { message: string; code?: string } | readonly { message: string; code?: string }[];
 export type Validator = (file: File) => ValidatorResult | Promise<ValidatorResult>;
 

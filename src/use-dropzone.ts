@@ -1,7 +1,7 @@
 import type { UploadRoute } from '@upstash/blob';
-import { BlobError, useUpload, type AnyUploadRoute, type FailedUpload, type RoutePath, type UploadRecord, type UploadStart, type UseUploadOptions } from '@upstash/blob/react';
+import { BlobError, formatBytes, useUpload, type AnyUploadRoute, type FailedUpload, type RoutePath, type UploadRecord, type UploadStart, type UseUploadOptions } from '@upstash/blob/react';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react';
-import { carriesFiles, draggedTypes, readTransfer, typeAllowed, withoutJunk } from './files.ts';
+import { carriesFiles, draggedTypes, readTransfer, typeAllowed, UNREADABLE, withoutJunk } from './files.ts';
 import type { DropzoneBehavior, DropzoneResult, DropzoneUpload, IdleUpload, InputProps, OptionsArgs, RootProps, Validator } from './types.ts';
 
 type AnyRecord = UploadRecord<unknown> | IdleUpload;
@@ -14,9 +14,9 @@ type Drag = { active: boolean; accept: boolean; reject: boolean };
 const NO_DRAG: Drag = { active: false, accept: false, reject: false };
 const SETTLED = new Set(['error', 'canceled']);
 
-// In flow and focusable, so a `required` input still takes part in form validation, but invisible
-// and zero-sized. display:none would make it unfocusable.
-const HIDDEN: CSSProperties = { border: 0, display: 'block', height: 0, margin: 0, maxWidth: 0, opacity: 0, overflow: 'hidden', padding: 0, width: 0 };
+// Focusable, so a `required` input still takes part in form validation, but invisible and out of
+// the layout (react-dropzone's style): no flex gap around it. display:none would make it unfocusable.
+const HIDDEN: CSSProperties = { border: 0, clip: 'rect(0, 0, 0, 0)', clipPath: 'inset(50%)', height: '1px', margin: '0 -1px -1px 0', overflow: 'hidden', padding: 0, position: 'absolute', width: '1px', whiteSpace: 'nowrap' };
 
 // A click on a control inside the root (a cancel button in the upload list) is that control's.
 const CONTROLS = 'button,a[href],input,select,textarea,label,[role="button"]';
@@ -47,29 +47,51 @@ function compose(theirs: ((e: any) => void) | undefined, ours: ((e: any) => void
   };
 }
 
+const asBlobError = (e: unknown): BlobError => (BlobError.is(e) ? e : new BlobError('invalid_input', { message: e instanceof Error ? e.message : String(e), cause: e }));
+
 async function validate(validator: Validator | undefined, file: File): Promise<BlobError | undefined> {
   if (!validator) return undefined;
   let result: Awaited<ReturnType<Validator>>;
   try {
     result = await validator(file);
   } catch (e) {
-    return BlobError.is(e) ? e : new BlobError('invalid_input', { message: e instanceof Error ? e.message : String(e), cause: e });
+    return asBlobError(e);
   }
   if (result === null || result === undefined || result === true) return undefined;
   if (BlobError.is(result)) return result;
-  if (result === false) return new BlobError('invalid_input', { message: `${file.name} was not accepted` });
+  if (result === false) return new BlobError('invalid_input', { message: 'not accepted' });
   if (typeof result === 'string') return new BlobError('invalid_input', { message: result });
   const list = Array.isArray(result) ? result : [result];
   if (list.length === 0) return undefined;
-  return new BlobError('invalid_input', { message: list.map((e) => e.message).join('; '), cause: result });
+  // The validator's own codes stay readable as error.cause[i].code; BlobError's code is fixed.
+  return new BlobError('invalid_input', { message: list.map((e) => e.message).join('; '), cause: list });
 }
 
-function typeRefusal(file: File, contentTypes: readonly string[] | undefined): BlobError | undefined {
-  if (typeAllowed(file.type, contentTypes) !== false) return undefined;
-  return new BlobError('content_type_not_allowed', {
-    message: file.type ? `${file.type} is not allowed` : `${file.name} has no content type`,
-    hint: `allowed: ${contentTypes!.join(', ')}`,
-  });
+/** What the route would refuse, refused on the drop: an unreadable entry, the type, the size. */
+function refusal(file: File, constraints: { contentTypes?: readonly string[]; maxSize?: number } | undefined): BlobError | undefined {
+  if (UNREADABLE.has(file)) return new BlobError('invalid_input', { message: `could not read ${file.name}`, cause: UNREADABLE.get(file) });
+  const contentTypes = constraints?.contentTypes;
+  if (typeAllowed(file.type, contentTypes) === false) {
+    return new BlobError('content_type_not_allowed', {
+      message: file.type ? `${file.type} is not allowed` : `the file has no type, and application/octet-stream is not allowed`,
+      hint: `allowed: ${contentTypes!.join(', ')}`,
+    });
+  }
+  const max = constraints?.maxSize;
+  if (max === undefined || file.size <= max) return undefined;
+  // useUpload's own wording for a file over the limit, so a held file reads as a sent one does.
+  const [s, l] = [formatBytes(file.size), formatBytes(max)];
+  const over = s.replace('.0 ', ' ') !== l.replace('.0 ', ' ') ? `${s}, over the ${l} limit` : `${file.size.toLocaleString('en-US')} bytes, over the ${max.toLocaleString('en-US')} byte limit`;
+  return new BlobError('too_large', { message: `${file.name} is ${over}` });
+}
+
+/** An input as the route receives it, JSON, so files whose inputs read the same share one start. */
+function wire(value: unknown): unknown {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return {};
+  }
 }
 
 /**
@@ -85,7 +107,17 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
   const opts = useRef(options);
   opts.current = options;
 
-  const inner = useUpload(route, options);
+  // useUpload's id of a held file that was sent, to the id its row had while held: a row keeps one id.
+  const held = useRef(new Map<string, string>());
+  const named = <T extends { id: string }>(record: T): T => {
+    const id = held.current.get(record.id);
+    return id ? { ...record, id } : record;
+  };
+  const inner = useUpload(route, {
+    ...options,
+    onDone: (record: any) => opts.current.onDone?.(named(record)),
+    onError: (record: any) => opts.current.onError?.(named(record)),
+  });
   const innerRef = useRef(inner);
   innerRef.current = inner;
 
@@ -110,10 +142,12 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
     const byId = new Map(inner.uploads.map((r) => [r.id, r as AnyRecord]));
     const out: DropzoneUpload<any>[] = [];
     const seen = new Set<string>();
-    const add = (record: AnyRecord) => {
-      seen.add(record.id);
+    const add = (found: AnyRecord) => {
+      seen.add(found.id);
+      const record = named(found);
       const file = record.file;
-      if (!file.type.startsWith('image/') || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      // An empty file is no image: its URL would render as a broken one.
+      if (!file.type.startsWith('image/') || file.size === 0 || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
         out.push(record);
         return;
       }
@@ -158,7 +192,7 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
     };
   }, []);
 
-  const doneKey = uploads.map((r) => (r.status === 'done' ? r.id : '')).join(',');
+  const doneKey = uploads.flatMap((r) => (r.status === 'done' ? [r.id] : [])).join(',');
   // A new array only when the set of finished uploads changes, not on every progress tick.
   const blobs = useMemo(() => uploads.flatMap((r) => (r.status === 'done' ? [r.blob] : [])), [doneKey]);
   const reported = useRef(blobs);
@@ -170,8 +204,14 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
 
   // The uploads started since the list last had nothing in flight: what `progress` measures.
   const batch = useRef(new Set<string>());
+  // The list as it was when something was last sent: until a render shows that send, it is in flight.
+  const sentAt = useRef<unknown>(null);
   const openBatch = () => {
-    if (!latest.current.some((r) => r.pending)) batch.current = new Set();
+    if (sentAt.current !== latest.current && !latest.current.some((r) => r.pending)) batch.current = new Set();
+  };
+  const track = (id: string) => {
+    batch.current.add(id);
+    sentAt.current = latest.current;
   };
 
   let loaded = 0;
@@ -189,17 +229,38 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
 
   /* ---------------------------------------------------------- sending -- */
 
-  const send = (file: File): UploadRecord<unknown> | LocalRecord | null => {
+  /**
+   * Starts files in as few useUpload calls as their inputs allow, one per run of files whose input
+   * reads the same: each call costs the whole list. One record per file, in order; `ids` names the
+   * local record of a file whose input function threw.
+   */
+  const sendAll = (files: File[], ids: (string | undefined)[] = []): (UploadRecord<unknown> | LocalRecord)[] => {
     const input = opts.current.input;
-    let value: unknown;
-    try {
-      value = typeof input === 'function' ? (input as (file: File) => unknown)(file) : input;
-    } catch (e) {
-      return localRecord(file, 'error', BlobError.is(e) ? e : new BlobError('invalid_input', { message: e instanceof Error ? e.message : String(e), cause: e }));
-    }
-    const record = innerRef.current.start({ file, input: value } as never) as UploadRecord<unknown> | null;
-    if (record) batch.current.add(record.id);
-    return record;
+    const out: (UploadRecord<unknown> | LocalRecord)[] = [];
+    let run: { at: number[]; files: File[]; value: unknown; key: unknown } | undefined;
+    const go = () => {
+      if (!run) return;
+      const { at, files: some, value } = run;
+      const records = innerRef.current.start({ files: some, input: value } as never) as unknown as UploadRecord<unknown>[];
+      records.forEach((record, j) => (out[at[j]!] = record));
+      run = undefined;
+    };
+    files.forEach((file, i) => {
+      let value: unknown;
+      try {
+        value = typeof input === 'function' ? (input as (file: File) => unknown)(file) : input;
+      } catch (e) {
+        out[i] = localRecord(file, 'error', asBlobError(e), no, ids[i]);
+        return;
+      }
+      const key = typeof input === 'function' ? wire(value) : input;
+      if (run && run.key !== key) go();
+      run ??= { at: [], files: [], value, key };
+      run.at.push(i);
+      run.files.push(file);
+    });
+    go();
+    return out;
   };
 
   const cancelIdle = (id: string): boolean => {
@@ -211,66 +272,86 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
     return true;
   };
 
-  const remaining = (o: Options): number => {
-    const perDrop = o.multiple === false ? 1 : Infinity;
-    if (!o.maxFiles || o.maxFiles < 1) return perDrop;
+  /** Room left under maxFiles, failed and canceled rows not counted; Infinity without a limit. */
+  const room = (o: Options): number => {
+    if (!o.maxFiles || o.maxFiles < 1) return Infinity;
     const status = new Map(innerRef.current.uploads.map((r) => [r.id, r.status]));
     let live = 0;
     for (const slot of slots.current) {
       const s = slot.local?.status ?? status.get(slot.id);
       if (!s || !SETTLED.has(s)) live++;
     }
-    return Math.max(0, Math.min(perDrop, o.maxFiles - live));
+    return Math.max(0, o.maxFiles - live);
   };
 
   /** Every file of a drop, pick or paste lands in the list: refused, held, or uploading. */
   const take = async (files: File[], event: any): Promise<void> => {
     if (files.length === 0) return;
     const o = opts.current;
-    const contentTypes = innerRef.current.constraints?.contentTypes;
-    const checks = await Promise.all(files.map(async (file) => typeRefusal(file, contentTypes) ?? (await validate(o.validator, file))));
+    const constraints = innerRef.current.constraints;
+    const checks = await Promise.all(files.map(async (file) => refusal(file, constraints) ?? (await validate(o.validator, file))));
     if (!mounted.current) return;
-    let room = remaining(o);
+    let left = room(o);
+    const full = left <= 0;
+    let one = o.multiple === false ? 1 : Infinity;
     openBatch();
-    const added: Slot[] = [];
-    const accepted: File[] = [];
-    const refused: FailedUpload[] = [];
+    const records: (UploadRecord<unknown> | LocalRecord)[] = [];
+    const sending: number[] = [];
     files.forEach((file, i) => {
       let error = checks[i];
-      if (!error && room <= 0) {
-        error = new BlobError('invalid_input', { message: o.multiple === false ? 'one file at a time' : `too many files, at most ${o.maxFiles}` });
+      if (!error && (left <= 0 || one <= 0)) {
+        // The limit that refused it: a list already full is maxFiles, a second file of this drop is `multiple`.
+        error = new BlobError('invalid_input', { message: one <= 0 && !full ? 'one file at a time' : `too many files, at most ${o.maxFiles}` });
       }
-      let record: UploadRecord<unknown> | LocalRecord | null;
-      if (error) record = localRecord(file, 'error', error);
+      if (error) records[i] = localRecord(file, 'error', error);
       else if (o.autoUpload === false) {
         const id = `d${++counter}`;
-        record = localRecord(file, 'idle', undefined, () => cancelIdle(id), id);
-      } else record = send(file);
-      if (!record) return;
-      if (record.status !== 'error') room--;
-      // Local refusals are ours to report; useUpload reports the ones it makes (too_large) itself.
-      added.push(slotOf(record));
-      if (record.status === 'error') refused.push(record);
-      else accepted.push(file);
+        records[i] = localRecord(file, 'idle', undefined, () => cancelIdle(id), id);
+      } else sending.push(i);
+      if (!error) {
+        left--;
+        one--;
+      }
     });
-    setSlots([...slots.current, ...added]);
-    o.onDrop?.(accepted, refused, event);
-    for (const slot of added) if (slot.local?.status === 'error') o.onError?.(slot.local);
+    const sent = sendAll(sending.map((i) => files[i]!));
+    sending.forEach((i, j) => {
+      const record = sent[j]!;
+      records[i] = record;
+      if (!LOCAL.has(record)) track(record.id);
+    });
+    setSlots([...slots.current, ...records.map(slotOf)]);
+    o.onDrop?.(
+      files.filter((_, i) => records[i]!.status !== 'error'),
+      records.filter((r): r is FailedUpload => r.status === 'error'),
+      event,
+    );
+    // Local refusals are ours to report; useUpload reports the ones it makes itself.
+    for (const record of records) if (LOCAL.has(record) && record.status === 'error') o.onError?.(record as FailedUpload);
   };
 
   const startIdle = useCallback((id?: string) => {
-    openBatch();
-    let changed = false;
-    const failed: FailedUpload[] = [];
-    const next = slots.current.map((slot) => {
-      if (slot.local?.status !== 'idle' || (id !== undefined && slot.id !== id)) return slot;
-      const record = send(slot.local.file);
-      if (!record) return slot;
-      changed = true;
-      if (LOCAL.has(record) && record.status === 'error') failed.push(record);
-      return slotOf(record);
+    const at: number[] = [];
+    slots.current.forEach((slot, i) => {
+      if (slot.local?.status === 'idle' && (id === undefined || slot.id === id)) at.push(i);
     });
-    if (changed) setSlots(next);
+    if (at.length === 0) return;
+    openBatch();
+    const next = [...slots.current];
+    const records = sendAll(
+      at.map((i) => next[i]!.local!.file),
+      at.map((i) => next[i]!.id),
+    );
+    const failed: FailedUpload[] = [];
+    at.forEach((i, j) => {
+      const record = records[j]!;
+      if (LOCAL.has(record)) failed.push(record as FailedUpload);
+      else {
+        held.current.set(record.id, next[i]!.id);
+        track(next[i]!.id);
+      }
+      next[i] = slotOf(record);
+    });
+    setSlots(next);
     for (const record of failed) opts.current.onError?.(record);
   }, []);
 
@@ -278,7 +359,7 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
     openBatch();
     const out = innerRef.current.start(args);
     const records = (Array.isArray(out) ? out : out ? [out] : []) as UploadRecord<unknown>[];
-    for (const r of records) batch.current.add(r.id);
+    for (const r of records) track(r.id);
     setSlots([...slots.current, ...records.map((r) => ({ id: r.id }))]);
     return out;
   }) as UploadStart<unknown, unknown>, []);
@@ -286,11 +367,16 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
   const clear = useCallback((id?: string) => {
     if (id === undefined) {
       innerRef.current.clear();
+      held.current.clear();
       setSlots([]);
       return;
     }
-    if (!slots.current.some((s) => s.id === id && s.local)) innerRef.current.clear(id);
-    setSlots(slots.current.filter((s) => s.id !== id));
+    // A sent held file is listed under useUpload's id.
+    let key = id;
+    for (const [sent, was] of held.current) if (was === id) key = sent;
+    held.current.delete(key);
+    if (!slots.current.some((s) => s.id === key && s.local)) innerRef.current.clear(key);
+    setSlots(slots.current.filter((s) => s.id !== key));
   }, [setSlots]);
 
   /* ------------------------------------------------------- drag state -- */
@@ -312,7 +398,7 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
     const contentTypes = innerRef.current.constraints?.contentTypes;
     // A type the browser did not report is not a refusal; the drop will say.
     const wrongType = types.some((t) => t !== '' && typeAllowed(t, contentTypes) === false);
-    if (wrongType || types.length > remaining(o)) return { active: true, accept: false, reject: true };
+    if (wrongType || types.length > Math.min(room(o), o.multiple === false ? 1 : Infinity)) return { active: true, accept: false, reject: true };
     // A validator can only refuse on drop, when the files have names and sizes.
     return { active: true, accept: !o.validator, reject: false };
   };
@@ -321,21 +407,23 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
     if (opts.current.noDragEventsBubbling) event.stopPropagation();
   };
 
+  // Only drags that carry files are ours: a text drag into an input or textarea is left alone. A
+  // file drag also proves no picker is open, whatever the dialog flag says (a picker the browser
+  // refused never reports back), so it clears the flag rather than being ignored.
   const h = useRef({
     dragEnter(event: any) {
+      if (!carriesFiles(event.dataTransfer)) return;
       event.preventDefault();
       spill(event);
-      // The page under an open file picker does not take drops.
-      if (dialogRef.current) return;
+      if (dialogRef.current) setDialog(false);
       targets.current = [...targets.current, event.target];
-      if (!carriesFiles(event.dataTransfer)) return;
       setDrag(verdict(event.dataTransfer));
       opts.current.onDragEnter?.(event);
     },
     dragOver(event: any) {
+      if (!carriesFiles(event.dataTransfer)) return;
       event.preventDefault();
       spill(event);
-      if (dialogRef.current || !carriesFiles(event.dataTransfer)) return;
       try {
         event.dataTransfer.dropEffect = 'copy';
       } catch {
@@ -344,6 +432,7 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
       opts.current.onDragOver?.(event);
     },
     dragLeave(event: any) {
+      if (!carriesFiles(event.dataTransfer)) return;
       event.preventDefault();
       spill(event);
       const root = rootRef.current;
@@ -354,14 +443,15 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
       targets.current = left;
       if (left.length > 0) return;
       setDrag(NO_DRAG);
-      if (carriesFiles(event.dataTransfer)) opts.current.onDragLeave?.(event);
+      opts.current.onDragLeave?.(event);
     },
     drop(event: any) {
+      if (!carriesFiles(event.dataTransfer)) return;
       event.preventDefault();
       spill(event);
       targets.current = [];
       setDrag(NO_DRAG);
-      if (dialogRef.current || !carriesFiles(event.dataTransfer)) return;
+      if (dialogRef.current) setDialog(false);
       readTransfer(event.dataTransfer).then(
         (files) => take(files, event),
         (e) => console.error('[upstash-dropzone] could not read the dropped files', e),
@@ -405,7 +495,9 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
   const open = useCallback(() => {
     const input = inputRef.current;
     if (opts.current.disabled || !input) return;
-    setDialog(true);
+    // Without a user gesture the browser shows no picker, and would never report it closed.
+    const activation = typeof navigator === 'undefined' ? undefined : (navigator as { userActivation?: { isActive: boolean } }).userActivation;
+    setDialog(activation?.isActive !== false);
     input.value = '';
     input.click();
   }, [setDialog]);
@@ -430,7 +522,14 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
     };
   }, [dialog, setDialog]);
 
-  const pageDrops = fullPage && !disabled && !noDrag;
+  // Turning drops off or moving them to the page mid-drag takes the handlers that would end the drag.
+  const drops = !disabled && !noDrag;
+  useEffect(() => {
+    targets.current = [];
+    setDrag(NO_DRAG);
+  }, [drops, fullPage, setDrag]);
+
+  const pageDrops = fullPage && drops;
   useEffect(() => {
     if (pageDrops) {
       const pairs = [

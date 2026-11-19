@@ -4,12 +4,26 @@ A drop zone for React whose files upload themselves to [Upstash Blob](https://up
 prop getters as [react-dropzone](https://github.com/react-dropzone/react-dropzone), but instead of a
 `File[]` you get a live list of uploads with progress, previews, errors and the stored blobs.
 
-<!-- DEMO GIF: ./.github/assets/demo.gif goes here, added with the example app. -->
-
-<!-- EXAMPLE: an "Example" section linking ./examples goes here, added with the example app. -->
+![Files dropped on the example app, uploading with progress bars](./.github/assets/demo.gif)
 
 ```bash
 npm install @upstash/react-dropzone @upstash/blob
+```
+
+## Example
+
+[`examples/nextjs`](./examples/nextjs) is a Next.js app with a styled dropzone you can copy
+([`components/dropzone.tsx`](./examples/nextjs/components/dropzone.tsx)): drag states, thumbnails,
+progress, pause and resume for large files, cancel, retry and remove. Its pages show a multi-file
+dropzone with a full-page drop toggle, a single-image avatar route with its own limits, and a form
+that uploads on submit. It runs on this repo's build, so build the package first, then create a
+bucket with the [Upstash CLI](https://github.com/upstash/cli):
+
+```bash
+pnpm install && pnpm build
+cd examples/nextjs
+upstash blob create --name react-dropzone-example --visibility public --write-env .env.local
+pnpm install && pnpm dev
 ```
 
 ## Server

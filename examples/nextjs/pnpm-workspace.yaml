@@ -1,0 +1,9 @@
+# Its own workspace, so the repo root's install and checks leave the example alone.
+minimumReleaseAge: 10080
+minimumReleaseAgeExclude:
+  - '@upstash/blob'
+blockExoticSubdeps: true
+
+allowBuilds:
+  '@tailwindcss/oxide': true
+  sharp: true

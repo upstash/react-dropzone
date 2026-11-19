@@ -7,8 +7,11 @@ import type { DropzoneBehavior, DropzoneResult, DropzoneUpload, IdleUpload, Inpu
 type AnyRecord = UploadRecord<unknown> | IdleUpload;
 type Options = UseUploadOptions<any> & DropzoneBehavior<any> & { input?: unknown };
 type LocalRecord = FailedUpload | IdleUpload | (Omit<IdleUpload, 'status'> & { status: 'canceled' });
-/** One row of `uploads`, in drop order: a record held here, or the id of one in useUpload's list. */
-type Slot = { id: string; local?: LocalRecord };
+/**
+ * One row of `uploads`, in drop order: a record held here, or the id of one in useUpload's list.
+ * `waiting` keeps the place of a drop whose files are still being read or validated.
+ */
+type Slot = { id: string; local?: LocalRecord; waiting?: boolean };
 type Drag = { active: boolean; accept: boolean; reject: boolean };
 
 const NO_DRAG: Drag = { active: false, accept: false, reject: false };
@@ -32,6 +35,20 @@ function localRecord(file: File, status: LocalRecord['status'], error?: BlobErro
   const record = (status === 'error' ? { ...base, status, error } : { ...base, status }) as LocalRecord;
   LOCAL.add(record);
   return record;
+}
+
+// Input types a user types text into.
+const TEXT_INPUTS = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'number']);
+
+/**
+ * A paste or drag of text with files, aimed at a text field rather than the root: a copy from a
+ * spreadsheet or word processor brings an image of itself. The text is the field's, so the event is too.
+ */
+function forField(event: any, data: DataTransfer | null | undefined, root: Element | null): boolean {
+  const target = event?.target as HTMLElement | null;
+  if (!target || target === root || !Array.prototype.includes.call(data?.types ?? [], 'text/plain')) return false;
+  if (target.isContentEditable || target.tagName === 'TEXTAREA') return true;
+  return target.tagName === 'INPUT' && TEXT_INPUTS.has((target as HTMLInputElement).type);
 }
 
 function stopped(event: any): boolean {
@@ -300,19 +317,28 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
     const status = new Map(innerRef.current.uploads.map((r) => [r.id, r.status]));
     let live = 0;
     for (const slot of slots.current) {
+      if (slot.waiting) continue;
       const s = slot.local?.status ?? status.get(slot.id);
       if (!s || !SETTLED.has(s) || (s === 'error' && revived.current.has(slot.id))) live++;
     }
     return Math.max(0, o.maxFiles - live);
   };
 
-  /** Every file of a drop, pick or paste lands in the list: refused, held, or uploading. */
-  const take = async (files: File[], event: any): Promise<void> => {
-    if (files.length === 0) return;
+  /**
+   * Every file of a drop, pick or paste lands in the list: refused, held, or uploading. Its place is
+   * taken now, so a drop that takes longer to read or validate still lands above a later one.
+   */
+  const take = async (found: File[] | Promise<File[]>, event: any): Promise<void> => {
+    const place: Slot = { id: `w${++counter}`, waiting: true };
+    slots.current = [...slots.current, place];
+    const files = await found;
     const o = opts.current;
     const constraints = innerRef.current.constraints;
     const checks = await Promise.all(files.map(async (file) => refusal(file, constraints) ?? (await validate(o.validator, file))));
-    if (!mounted.current) return;
+    if (files.length === 0 || !mounted.current) {
+      slots.current = slots.current.filter((s) => s !== place);
+      return;
+    }
     let left = room(o);
     const full = left <= 0;
     let one = o.multiple === false ? 1 : Infinity;
@@ -341,7 +367,10 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
       records[i] = record;
       if (!LOCAL.has(record)) track(record.id);
     });
-    setSlots([...slots.current, ...records.map(slotOf)]);
+    const at = slots.current.indexOf(place);
+    const rows = records.map(slotOf);
+    // clear() since the drop took its place with it: the rows go last.
+    setSlots(at < 0 ? [...slots.current, ...rows] : [...slots.current.slice(0, at), ...rows, ...slots.current.slice(at + 1)]);
     o.onDrop?.(
       files.filter((_, i) => records[i]!.status !== 'error'),
       records.filter((r): r is FailedUpload => r.status === 'error'),
@@ -434,12 +463,13 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
     if (opts.current.noDragEventsBubbling) event.stopPropagation();
   };
 
-  // Only drags that carry files are ours: a text drag into an input or textarea is left alone. A
+  // Only drags that carry files are ours: a text drag into an input or textarea is left alone, and so
+  // is one of text with files into a text field inside the root (forField). A
   // file drag also proves no picker is open, whatever the dialog flag says (a picker the browser
   // refused never reports back), so it clears the flag rather than being ignored.
   const h = useRef({
     dragEnter(event: any) {
-      if (!carriesFiles(event.dataTransfer)) return;
+      if (!carriesFiles(event.dataTransfer) || forField(event, event.dataTransfer, rootRef.current)) return;
       event.preventDefault();
       spill(event);
       if (dialogRef.current) setDialog(false);
@@ -448,7 +478,7 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
       opts.current.onDragEnter?.(event);
     },
     dragOver(event: any) {
-      if (!carriesFiles(event.dataTransfer)) return;
+      if (!carriesFiles(event.dataTransfer) || forField(event, event.dataTransfer, rootRef.current)) return;
       event.preventDefault();
       spill(event);
       try {
@@ -459,7 +489,7 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
       opts.current.onDragOver?.(event);
     },
     dragLeave(event: any) {
-      if (!carriesFiles(event.dataTransfer)) return;
+      if (!carriesFiles(event.dataTransfer) || forField(event, event.dataTransfer, rootRef.current)) return;
       event.preventDefault();
       spill(event);
       const root = rootRef.current;
@@ -473,26 +503,28 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
       opts.current.onDragLeave?.(event);
     },
     drop(event: any) {
-      if (!carriesFiles(event.dataTransfer)) return;
+      if (!carriesFiles(event.dataTransfer) || forField(event, event.dataTransfer, rootRef.current)) return;
       event.preventDefault();
       spill(event);
       targets.current = [];
       setDrag(NO_DRAG);
       if (dialogRef.current) setDialog(false);
-      readTransfer(event.dataTransfer).then(
-        (files) => take(files, event),
-        (e) => console.error('[upstash-dropzone] could not read the dropped files', e),
-      );
+      const files = readTransfer(event.dataTransfer).catch((e) => {
+        console.error('[upstash-dropzone] could not read the dropped files', e);
+        return [];
+      });
+      void take(files, event);
     },
     paste(event: any) {
-      // Text pastes are left alone, so a child input keeps working.
-      if (!carriesFiles(event.clipboardData)) return;
+      // Text pastes, and pastes of text with files into a text field, are left alone, so a child input keeps working.
+      if (!carriesFiles(event.clipboardData) || forField(event, event.clipboardData, rootRef.current)) return;
       event.preventDefault();
       spill(event);
-      readTransfer(event.clipboardData).then(
-        (files) => take(files, event),
-        (e) => console.error('[upstash-dropzone] could not read the pasted files', e),
-      );
+      const files = readTransfer(event.clipboardData).catch((e) => {
+        console.error('[upstash-dropzone] could not read the pasted files', e);
+        return [];
+      });
+      void take(files, event);
     },
     change(event: any) {
       setDialog(false);
@@ -571,9 +603,10 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
       };
     }
     if (!preventDropOnDocument) return;
-    // A file dropped beside the zone would otherwise open in the tab. Drags of text are left alone.
+    // A file dropped beside the zone would otherwise open in the tab. Drags of text are left alone,
+    // and so is text with files dropped on a text field, which takes the text.
     const block = (event: DragEvent) => {
-      if (carriesFiles(event.dataTransfer)) event.preventDefault();
+      if (carriesFiles(event.dataTransfer) && !forField(event, event.dataTransfer, rootRef.current)) event.preventDefault();
     };
     document.addEventListener('dragover', block);
     document.addEventListener('drop', block);

@@ -1184,3 +1184,97 @@ test('retry() does not take a failed upload past maxFiles, one at a time or in a
   await flush();
   expect(z.current.uploads.map((u) => u.status)).toEqual(['done', 'error']);
 });
+
+/* ------------------------------------------------- text fields in the root -- */
+
+// A copy from a spreadsheet or word processor carries its text and an image of itself.
+const mixed = (file: File) => transfer([file], { types: ['text/plain', 'text/html', 'Files'] });
+
+test('a paste or drop of text with files into a text field in the root is left to the field', async () => {
+  mount();
+  const onDragEnter = mock();
+  const z = await render(() => useDropzone(url, { onDragEnter }));
+  await flush();
+  const area = document.createElement('textarea');
+  const editor = document.createElement('div');
+  editor.contentEditable = 'true';
+  const line = document.createElement('p');
+  editor.append(line);
+  const field = document.createElement('input');
+  z.root.append(area, editor, field);
+
+  for (const target of [area, line, field]) {
+    let e!: Event;
+    await on(() => (e = fire(target, 'paste', { clipboardData: mixed(png('sheet.png')) })));
+    expect([target.tagName, 'paste', e.defaultPrevented]).toEqual([target.tagName, 'paste', false]);
+    for (const type of ['dragenter', 'dragover', 'drop']) {
+      await on(() => (e = fire(target, type, { dataTransfer: mixed(png('sheet.png')) })));
+      expect([target.tagName, type, e.defaultPrevented]).toEqual([target.tagName, type, false]);
+    }
+  }
+  expect(z.current.isDragActive).toBe(false);
+  expect(onDragEnter).not.toHaveBeenCalled();
+  await flush();
+  expect(z.current.uploads).toHaveLength(0);
+
+  // Files alone into the field, and text with files onto the root itself, still upload.
+  await on(() => fire(area, 'paste', { clipboardData: transfer([png('a.png')]) }));
+  await on(() => fire(area, 'drop', { dataTransfer: transfer([png('b.png')]) }));
+  await on(() => fire(z.root, 'paste', { clipboardData: mixed(png('c.png')) }));
+  await on(() => fire(z.root, 'drop', { dataTransfer: mixed(png('d.png')) }));
+  await until(() => z.current.blobs.length === 4, 'four done');
+  expect(z.current.uploads.map((u) => u.file.name)).toEqual(['a.png', 'b.png', 'c.png', 'd.png']);
+});
+
+test('preventDropOnDocument leaves a drop of text with files on a text field alone', async () => {
+  mount();
+  await render(() => useDropzone(url));
+  const area = document.createElement('textarea');
+  document.body.append(area);
+  let e!: Event;
+  await on(() => (e = fire(area, 'drop', { dataTransfer: mixed(png()) })));
+  expect(e.defaultPrevented).toBe(false);
+  await on(() => (e = fire(area, 'drop', { dataTransfer: transfer([png()]) })));
+  expect(e.defaultPrevented).toBe(true);
+});
+
+/* ----------------------------------------------------------- drop order -- */
+
+test('rows land in drop order however long each drop takes to validate or read', async () => {
+  mount();
+  const z = await render(() =>
+    useDropzone(url, {
+      validator: async (file) => {
+        if (file.name.startsWith('slow')) await new Promise((r) => setTimeout(r, 30));
+        return null;
+      },
+    }),
+  );
+  await flush();
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('slow.png')]) }));
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('fast.png')]) }));
+  // The later drop is not held back by the earlier one.
+  await until(() => z.current.uploads.length === 1, 'fast first');
+  expect(z.current.uploads[0]!.file.name).toBe('fast.png');
+  await until(() => z.current.blobs.length === 2, 'both done');
+  expect(z.current.uploads.map((u) => u.file.name)).toEqual(['slow.png', 'fast.png']);
+});
+
+test('a folder drop lands above a later drop, and a pending drop holds no maxFiles place', async () => {
+  mount();
+  const z = await render(() => useDropzone(url, { maxFiles: 3 }));
+  await flush();
+  const folder = dirEntry('photos', [
+    { isFile: true, isDirectory: false, name: '1.png', file: (ok) => ok(png('1.png')) },
+    { isFile: true, isDirectory: false, name: '2.png', file: (ok) => ok(png('2.png')) },
+  ]);
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([folder]) }));
+  await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('a.png'), png('b.png')]) }));
+  await until(() => z.current.uploads.length === 4, 'four records');
+  expect(z.current.uploads.map((u) => [u.file.name, u.error?.code])).toEqual([
+    ['1.png', undefined],
+    ['2.png', 'invalid_input'],
+    ['a.png', undefined],
+    ['b.png', undefined],
+  ]);
+});

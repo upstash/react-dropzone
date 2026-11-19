@@ -1,0 +1,10 @@
+# Wait seven days before installing newly published dependencies.
+minimumReleaseAge: 10080
+# Our own SDK, which this package is released in step with.
+minimumReleaseAgeExclude:
+  - '@upstash/blob'
+blockExoticSubdeps: true
+
+# tsup requires esbuild's native binary.
+allowBuilds:
+  esbuild: true

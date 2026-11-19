@@ -1,0 +1,31 @@
+name: Bug report
+description: Something in @upstash/react-dropzone is not working
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction
+      description: Smallest snippet that shows the problem.
+      render: typescript
+  - type: input
+    id: version
+    attributes:
+      label: SDK version
+      placeholder: "@upstash/react-dropzone@0.1.0 with @upstash/blob@0.0.14"
+    validations:
+      required: true
+  - type: input
+    id: runtime
+    attributes:
+      label: Browser and framework
+      placeholder: "Chrome 131, React 19, Next.js 16"
+    validations:
+      required: true

@@ -1,0 +1,12 @@
+{
+  "name": "react-dropzone-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "render": "bun render.ts"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "5.2.8",
+    "playwright-core": "1.61.1"
+  }
+}

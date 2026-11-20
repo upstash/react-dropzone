@@ -4,7 +4,10 @@ A drop zone for React whose files upload themselves to [Upstash Blob](https://up
 prop getters as [react-dropzone](https://github.com/react-dropzone/react-dropzone), but instead of a
 `File[]` you get a live list of uploads with progress, previews, errors and the stored blobs.
 
-![Files dropped on the example app, uploading with progress bars](./.github/assets/demo.gif)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/demo-dark.gif" />
+  <img src="./.github/assets/demo.gif" alt="Files dropped on the dropzone upload in parallel; a failed one is retried, a wrong type is refused, and a 4 GB video uploads in parts with pause and resume" width="800" />
+</picture>
 
 ```bash
 npm install @upstash/react-dropzone @upstash/blob

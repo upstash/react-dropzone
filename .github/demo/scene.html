@@ -1,0 +1,396 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>react-dropzone demo scene</title>
+<!--
+  The README animation. Not the real component: every frame is computed from one time value,
+  `render(t)`, so render.ts can step through it deterministically. Open this file in a browser
+  to watch it play; add ?theme=dark for the dark variant.
+-->
+<style>
+  @font-face {
+    font-family: 'Inter';
+    src: url('node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2');
+    font-weight: 100 900;
+  }
+  html, body { margin: 0; background: var(--bg); }
+  * { box-sizing: border-box; }
+  #stage {
+    position: relative; width: 800px; height: 580px; overflow: hidden; background: var(--bg);
+    font-family: 'Inter', sans-serif; color: var(--text);
+    display: flex; align-items: center; justify-content: center;
+    -webkit-font-smoothing: antialiased; font-feature-settings: 'cv11', 'ss01';
+  }
+  #card {
+    width: 640px; background: var(--card); border: 1px solid var(--line); border-radius: 22px;
+    box-shadow: var(--shadow); padding: 12px;
+  }
+  #zone {
+    position: relative; height: 150px; border-radius: 14px; border: 1.5px dashed var(--zone);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  }
+  #zone-on {
+    position: absolute; inset: -1.5px; border-radius: 14px; border: 1.5px dashed var(--accent);
+    background: var(--accent-tint); opacity: 0;
+  }
+  #zone-icon {
+    position: relative; width: 46px; height: 46px; border-radius: 13px; background: var(--chip);
+    display: grid; place-items: center; color: var(--muted);
+  }
+  #zone-icon svg { width: 22px; height: 22px; }
+  #zone-title { position: relative; height: 22px; width: 300px; text-align: center; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+  #zone-title span { position: absolute; inset: 0; }
+  #zone-title .on { color: var(--accent); opacity: 0; }
+  #zone-sub { position: relative; font-size: 14px; color: var(--muted); margin-top: -4px; }
+
+  #list { margin-top: 4px; }
+  .rw { position: relative; overflow: hidden; height: 0; }
+  .sep { position: absolute; left: 8px; right: 8px; top: 0; height: 1px; background: var(--line); }
+  .row {
+    height: 80px; display: grid; grid-template-columns: 52px 1fr 84px 36px; gap: 16px;
+    align-items: center; padding: 0 8px 0 6px;
+  }
+  .thumb {
+    width: 52px; height: 52px; border-radius: 12px; overflow: hidden; position: relative;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06); background: var(--chip); color: var(--muted);
+    display: grid; place-items: center;
+  }
+  .thumb > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .thumb > svg.file { position: static; width: 24px; height: 24px; }
+  .mid { min-width: 0; }
+  .line { display: flex; align-items: baseline; gap: 10px; height: 22px; }
+  .name { font-size: 16.5px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
+  .tag { font-size: 14px; font-weight: 500; opacity: 0; }
+  .note { font-size: 14px; font-weight: 500; color: var(--danger); margin-top: 6px; height: 18px; line-height: 18px; }
+  .bar { margin-top: 10px; height: 6px; display: flex; gap: 3px; }
+  .seg { flex: 1; height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+  .fill { height: 100%; width: 0; border-radius: 3px; }
+  .size { text-align: right; font-size: 14.5px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .act { position: relative; width: 36px; height: 36px; border-radius: 10px; }
+  .act svg { position: absolute; left: 8px; top: 8px; width: 20px; height: 20px; opacity: 0; }
+
+  #drag { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; }
+  .tile {
+    position: absolute; width: 58px; height: 58px; border-radius: 12px; overflow: hidden;
+    border: 2.5px solid #fff; box-shadow: 0 6px 18px -4px rgba(0, 0, 0, 0.28);
+  }
+  .tile svg { width: 100%; height: 100%; display: block; }
+  #badge {
+    position: absolute; min-width: 24px; height: 24px; border-radius: 12px; background: var(--accent);
+    color: #fff; font-size: 13px; font-weight: 700; display: grid; place-items: center; padding: 0 7px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  }
+  #ripple {
+    position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%;
+    border: 2px solid var(--text); opacity: 0;
+  }
+  #cursor { position: absolute; left: 0; top: 0; width: 26px; height: 32px; transform-origin: 2px 2px; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="card">
+    <div id="zone">
+      <div id="zone-on"></div>
+      <div id="zone-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" /></svg>
+      </div>
+      <div id="zone-title"><span class="off">Drop files here</span><span class="on">Drop to upload</span></div>
+      <div id="zone-sub">Images and videos</div>
+    </div>
+    <div id="list"></div>
+  </div>
+  <div id="drag"></div>
+  <div id="ripple"></div>
+  <svg id="cursor" viewBox="0 0 26 32">
+    <path d="M2 2v22.5l5.6-5.4 3.8 8.8 4.1-1.8-3.8-8.6h7.9z" fill="#111" stroke="#fff" stroke-width="1.6" stroke-linejoin="round" style="filter: drop-shadow(0 1.5px 2px rgba(0,0,0,.3))" />
+  </svg>
+</div>
+
+<script>
+// ---------- theme ----------
+const DARK = new URLSearchParams(location.search).get('theme') === 'dark';
+const C = DARK
+  ? { bg: '#0d0d10', card: '#18181b', line: '#27272a', text: '#f4f4f5', muted: '#a1a1aa', faint: '#62626b', track: '#2a2a30', chip: '#232328', accent: '#34d399', danger: '#fb7185', hover: '#26262b', zone: '#3a3a42', tint: 'rgba(52,211,153,.07)', shadow: '0 1px 2px rgba(0,0,0,.4), 0 16px 40px -12px rgba(0,0,0,.7)' }
+  : { bg: '#f3f4f6', card: '#ffffff', line: '#ebebef', text: '#18181b', muted: '#71717a', faint: '#b4b4bc', track: '#ededf1', chip: '#f2f2f5', accent: '#10b981', danger: '#e11d48', hover: '#f1f1f4', zone: '#d4d4da', tint: 'rgba(16,185,129,.06)', shadow: '0 1px 2px rgba(24,24,27,.04), 0 16px 40px -14px rgba(24,24,27,.16)' };
+const root = document.documentElement.style;
+for (const [k, v] of Object.entries({ bg: C.bg, card: C.card, line: C.line, text: C.text, muted: C.muted, track: C.track, chip: C.chip, accent: C.accent, danger: C.danger, zone: C.zone, 'accent-tint': C.tint, shadow: C.shadow })) root.setProperty('--' + k, v);
+
+// ---------- math ----------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const lerp = (a, b, u) => a + (b - a) * u;
+const inOut = (u) => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
+const out = (u) => 1 - Math.pow(1 - u, 3);
+const back = (u) => (u <= 0 ? 0 : 1 + 2.4 * Math.pow(u - 1, 3) + 1.4 * Math.pow(u - 1, 2));
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const mix = (a, b, u) => { const x = hex(a), y = hex(b); return `rgb(${x.map((v, i) => Math.round(lerp(v, y[i], u))).join(',')})`; };
+
+// ---------- thumbnails ----------
+function ridge(base, amp, freq, phase, w = 52) {
+  let d = `M0 ${w}`;
+  for (let x = 0; x <= w; x += 2) d += ` L${x} ${(base + amp * Math.sin(freq * x + phase) + amp * 0.45 * Math.sin(freq * 2.3 * x + phase * 1.7)).toFixed(2)}`;
+  return d + ` L${w} ${w}Z`;
+}
+function scene(id, { sky, sun, layers, play }) {
+  const [a, b] = sky;
+  return `<svg viewBox="0 0 52 52" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs>
+  <rect width="52" height="52" fill="url(#${id})"/>${sun ? `<circle cx="${sun[0]}" cy="${sun[1]}" r="${sun[2]}" fill="${sun[3]}"/>` : ''}
+  ${layers.map(([c, base, amp, f, p]) => `<path d="${ridge(base, amp, f, p)}" fill="${c}"/>`).join('')}
+  ${play ? '<circle cx="26" cy="26" r="9.5" fill="rgba(0,0,0,.35)"/><path d="M23.2 21.6v8.8l7.2-4.4z" fill="#fff"/>' : ''}</svg>`;
+}
+const T = {
+  lake: (s) => scene(s, { sky: ['#a9cbe3', '#e6f0f6'], sun: [38, 14, 5, '#fdf7e8'], layers: [['#8aa9c0', 27, 4, 0.16, 1], ['#62859e', 32, 3.5, 0.22, 3], ['#9fc4da', 40, 0.4, 0.3, 0], ['#7fa8c2', 45, 0.5, 0.4, 2]] }),
+  dunes: (s) => scene(s, { sky: ['#f3cfa6', '#faeedd'], sun: [15, 15, 5, '#fff6e6'], layers: [['#e6b07c', 31, 4, 0.13, 0.5], ['#d0925a', 37, 4, 0.11, 2.4], ['#b9763f', 44, 3, 0.15, 4]] }),
+  hills: (s) => scene(s, { sky: ['#cfe5d3', '#f0f6ee'], sun: [36, 13, 4.5, '#fbfdf6'], layers: [['#a8cfa4', 28, 4, 0.12, 2], ['#78ad80', 35, 4, 0.14, 0.4], ['#558d66', 43, 3, 0.18, 3.1]] }),
+  trip: (s) => scene(s, { sky: ['#4b4785', '#e3989a'], sun: [26, 31, 6, '#ffd6a6'], layers: [['#5b4a7e', 32, 4, 0.14, 1.2], ['#3b3361', 38, 4, 0.12, 3.6], ['#262246', 45, 2.5, 0.2, 0.3]], play: true }),
+  clip: (s) => scene(s, { sky: ['#8fd0d6', '#e3f4f3'], sun: [14, 12, 4.5, '#fbffff'], layers: [['#5aaeb7', 33, 1.2, 0.2, 0], ['#3d8f9d', 39, 1.4, 0.25, 2], ['#e9d7b8', 47, 2, 0.12, 1]], play: true }),
+};
+const FILE_ICON = '<svg class="file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Zm0 0v5h5"/><path d="M11 6.5h1M11 9h1M11 11.5h1M10.5 14.5h2v2.5h-2z"/></svg>';
+
+// ---------- icons ----------
+const ICON = {
+  x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 7l10 10M17 7 7 17"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5.5" width="3.6" height="13" rx="1.2"/><rect x="13.9" y="5.5" width="3.6" height="13" rx="1.2"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.8v12.4a1 1 0 0 0 1.5.86l10.2-6.2a1 1 0 0 0 0-1.72L9.5 4.94A1 1 0 0 0 8 5.8z"/></svg>',
+  retry: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4.2h-4.2"/></svg>',
+  check: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="${C.accent}"/><path d="M7.6 12.4l3 3 5.8-6.4" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  no: `<svg viewBox="0 0 24 24" fill="none" stroke="${C.danger}" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.6"/><path d="M6 6l12 12"/></svg>`,
+};
+
+// ---------- story ----------
+// Times in seconds. One loop is LOOP seconds; t = 0 and t = LOOP look the same.
+const LOOP = 15;
+const DROP1 = 2.0, DROP2 = 8.5;
+const PAUSE = 10.75, RESUME = 11.85;
+
+// The big file goes up in 8 parts, three at a time. `work` is upload time, which stops while paused.
+const PARTS = (() => {
+  const dur = [1.0, 1.2, 0.9, 1.1, 1.0, 1.15, 0.95, 1.05];
+  const free = [0, 0, 0];
+  return dur.map((d) => { const i = free.indexOf(Math.min(...free)); const s = free[i]; free[i] = s + d; return [s, s + d]; });
+})();
+const TRIP_WORK = Math.max(...PARTS.map((p) => p[1]));
+const TRIP_START = 8.75;
+const tripWork = (t) => clamp(t, TRIP_START, PAUSE) - TRIP_START + Math.max(0, t - RESUME);
+const TRIP_DONE = RESUME + (TRIP_WORK - (PAUSE - TRIP_START));
+
+const ROWS = [
+  { id: 'lake', name: 'lake.jpg', size: '2.4 MB', thumb: 'lake', in: DROP1 + 0.05, out: 6.4, run: [[2.2, 3.5]], done: 3.5 },
+  { id: 'dunes', name: 'dunes.jpg', size: '3.1 MB', thumb: 'dunes', in: DROP1 + 0.12, out: 6.46, run: [[2.25, 4.25]], done: 4.25 },
+  { id: 'hills', name: 'hills.jpg', size: '1.8 MB', thumb: 'hills', in: DROP1 + 0.19, out: 6.52, run: [[2.3, 3.35, 0.58], [4.55, 5.45, 1, 0.58]], fail: 3.35, retry: 4.5, done: 5.45 },
+  { id: 'zip', name: 'archive.zip', size: '12 MB', thumb: null, in: DROP1 + 0.26, out: 6.58, refused: 'Type not allowed' },
+  { id: 'trip', name: 'trip-4k.mov', size: '4.2 GB', thumb: 'trip', in: DROP2 + 0.05, out: 13.75, parts: true, done: TRIP_DONE },
+  { id: 'clip', name: 'clip.mp4', size: '320 MB', thumb: 'clip', in: DROP2 + 0.12, out: 9.8, run: [[8.8, 15, 1]], cancel: 9.7 },
+];
+const DRAGS = [
+  { from: 0.35, drop: DROP1, files: ['lake', 'dunes', 'hills'], count: 4 },
+  { from: 7.2, drop: DROP2, files: ['trip', 'clip'], count: 2 },
+];
+
+const OFF = (x, y) => ({ x, y });
+const AT = (sel) => ({ sel });
+const CURSOR = [
+  [0.35, 1.95, OFF(860, 520), OFF(505, 272), -40],
+  [2.2, 2.95, OFF(505, 272), OFF(758, 318), 30],
+  [3.5, 4.25, OFF(758, 318), AT('#r-hills .act'), 20],
+  [4.75, 5.45, AT('#r-hills .act'), OFF(758, 372), -20],
+  [6.15, 6.9, OFF(758, 372), OFF(860, 330), 0],
+  [7.2, 8.45, OFF(860, 520), OFF(505, 272), -40],
+  [8.7, 9.45, OFF(505, 272), AT('#r-clip .act'), 30],
+  [9.95, 10.5, AT('#r-clip .act'), AT('#r-trip .act'), -14],
+  [12.1, 12.75, AT('#r-trip .act'), OFF(758, 352), 16],
+  [13.5, 14.3, OFF(758, 352), OFF(860, 400), 0],
+];
+const CLICKS = [4.5, 9.7, PAUSE, RESUME];
+
+// ---------- build ----------
+const $ = (s) => document.querySelector(s);
+const stage = $('#stage');
+const list = $('#list');
+for (const r of ROWS) {
+  const el = document.createElement('div');
+  el.className = 'rw';
+  el.id = 'r-' + r.id;
+  el.innerHTML = `<div class="sep"></div><div class="row">
+    <div class="thumb">${r.thumb ? T[r.thumb]('g-' + r.id) : FILE_ICON}</div>
+    <div class="mid"><div class="line"><span class="name">${r.name}</span><span class="tag"></span></div>
+      ${r.refused ? `<div class="note">${r.refused}</div>` : `<div class="bar">${'<div class="seg"><div class="fill"></div></div>'.repeat(r.parts ? PARTS.length : 1)}</div>`}</div>
+    <div class="size">${r.size}</div>
+    <div class="act">${Object.entries(ICON).map(([k, v]) => v.replace('<svg', `<svg data-i="${k}"`)).join('')}</div></div>`;
+  if (r.id === 'lake' || r.id === 'trip') el.querySelector('.sep').remove();
+  list.append(el);
+  r.el = el;
+}
+const drag = $('#drag');
+const cursor = $('#cursor');
+const ripple = $('#ripple');
+
+// ---------- per-frame ----------
+function rectOf(sel) {
+  const s = stage.getBoundingClientRect();
+  const b = document.querySelector(sel).getBoundingClientRect();
+  return { x: b.left - s.left, y: b.top - s.top, w: b.width, h: b.height };
+}
+function point(spec) {
+  if (!spec.sel) return spec;
+  const b = rectOf(spec.sel);
+  return { x: b.x + b.w / 2 + 9, y: b.y + b.h / 2 + 11 };
+}
+function cursorAt(t) {
+  let p = point(CURSOR[0][2]);
+  for (const [a, b, from, to, bend] of CURSOR) {
+    if (t < a) break;
+    const u = inOut(seg(t, a, b));
+    const f = point(from), g = point(to);
+    const dx = g.x - f.x, dy = g.y - f.y, len = Math.hypot(dx, dy) || 1;
+    const arc = Math.sin(Math.PI * u) * bend;
+    p = { x: lerp(f.x, g.x, u) - (dy / len) * arc, y: lerp(f.y, g.y, u) + (dx / len) * arc };
+  }
+  return p;
+}
+
+function show(el, k, v) { el.style[k] = v; }
+
+function rowState(r, t) {
+  const enter = out(seg(t, r.in, r.in + 0.42));
+  const leave = 1 - inOut(seg(t, r.out, r.out + 0.42));
+  const h = Math.min(enter, leave);
+  r.el.style.height = (80 * h).toFixed(2) + 'px';
+  const row = r.el.querySelector('.row');
+  const op = Math.min(seg(t, r.in + 0.08, r.in + 0.4), 1 - seg(t, r.out, r.out + 0.25));
+  row.style.opacity = op;
+  row.style.transform = `translateY(${(1 - enter) * 8}px)`;
+  const sep = r.el.querySelector('.sep');
+  if (sep) sep.style.opacity = h;
+
+  const icons = Object.fromEntries([...r.el.querySelectorAll('.act svg')].map((s) => [s.dataset.i, s]));
+  const vis = { x: 0, pause: 0, play: 0, retry: 0, check: 0, no: 0 };
+  const tag = r.el.querySelector('.tag');
+  const mid = r.el.querySelector('.mid');
+  let tagText = '', tagOn = 0, tagColor = C.muted;
+
+  if (r.refused) {
+    vis.no = back(seg(t, r.in + 0.2, r.in + 0.5));
+  } else if (r.parts) {
+    const w = tripWork(t);
+    const pz = seg(t, PAUSE, PAUSE + 0.18) * (1 - seg(t, RESUME, RESUME + 0.18));
+    const color = mix(C.accent, C.faint, pz);
+    r.el.querySelectorAll('.fill').forEach((f, i) => {
+      const [s, e] = PARTS[i];
+      f.style.width = (clamp((w - s) / (e - s)) * 100).toFixed(2) + '%';
+      f.style.background = color;
+    });
+    tagText = 'Paused'; tagOn = pz;
+    const live = 1 - seg(t, r.done, r.done + 0.15);
+    vis.pause = (1 - pz) * live;
+    vis.play = pz;
+  } else {
+    let p = 0;
+    for (const [a, b, to = 1, from = 0] of r.run) {
+      if (t < a) break;
+      const u = seg(t, a, b);
+      p = lerp(from, to, 0.55 * u + 0.45 * out(u));
+    }
+    const fz = r.fail ? seg(t, r.fail, r.fail + 0.15) * (1 - seg(t, r.retry, r.retry + 0.2)) : 0;
+    const fill = r.el.querySelector('.fill');
+    fill.style.width = (p * 100).toFixed(2) + '%';
+    fill.style.background = mix(C.accent, C.danger, fz);
+    if (r.fail) { tagText = 'Failed'; tagOn = fz; tagColor = C.danger; }
+    const live = r.done ? 1 - seg(t, r.done, r.done + 0.15) : 1;
+    vis.x = (1 - fz) * live;
+    vis.retry = fz;
+  }
+  if (r.done) {
+    const d = r.done;
+    vis.check = back(seg(t, d + 0.12, d + 0.45));
+    const s = inOut(seg(t, d + 0.35, d + 0.75));
+    const bar = r.el.querySelector('.bar');
+    bar.style.opacity = 1 - s;
+    mid.style.transform = `translateY(${(8 * s).toFixed(2)}px)`;
+  }
+  tag.textContent = tagText;
+  tag.style.opacity = tagOn;
+  tag.style.color = tagColor;
+
+  // Hover: the cursor sits on the button.
+  const act = r.el.querySelector('.act');
+  return { act, icons, vis };
+}
+
+function render(t) {
+  t = ((t % LOOP) + LOOP) % LOOP;
+  const parts = ROWS.map((r) => rowState(r, t));
+
+  // Drop zone: lit while files are dragged over it.
+  let on = 0;
+  for (const d of DRAGS) on = Math.max(on, inOut(seg(t, d.drop - 0.6, d.drop - 0.35)) * (1 - inOut(seg(t, d.drop, d.drop + 0.3))));
+  $('#zone-on').style.opacity = on;
+  // Swap the line in two halves so the two texts never overlap.
+  const offU = clamp(on * 2), onU = clamp(on * 2 - 1);
+  const offEl = $('#zone-title .off'), onEl = $('#zone-title .on');
+  offEl.style.opacity = 1 - offU;
+  offEl.style.transform = `translateY(${-6 * offU}px)`;
+  onEl.style.opacity = onU;
+  onEl.style.transform = `translateY(${6 * (1 - onU)}px)`;
+  const icon = $('#zone-icon');
+  icon.style.color = mix(C.muted, C.accent, on);
+  icon.style.background = mix(C.chip, C.card, on);
+  icon.style.transform = `translateY(${-4 * on}px)`;
+
+  // Cursor, after layout so it can aim at buttons.
+  const c = cursorAt(t);
+  let press = 0, rip = -1;
+  for (const k of CLICKS) {
+    press = Math.max(press, 1 - Math.abs(t - k) / 0.09);
+    if (t >= k && t < k + 0.45) rip = (t - k) / 0.45;
+  }
+  press = clamp(press);
+  cursor.style.transform = `translate(${c.x - 2}px, ${c.y - 2}px) scale(${1 - 0.12 * press})`;
+  if (rip >= 0) {
+    ripple.style.opacity = 0.22 * (1 - rip);
+    ripple.style.transform = `translate(${c.x}px, ${c.y}px) scale(${0.35 + 0.75 * out(rip)})`;
+  } else ripple.style.opacity = 0;
+
+  for (const { act, icons, vis } of parts) {
+    const b = act.getBoundingClientRect(), s = stage.getBoundingClientRect();
+    const inside = c.x >= b.left - s.left && c.x <= b.right - s.left && c.y >= b.top - s.top && c.y <= b.bottom - s.top;
+    const hasButton = vis.x + vis.pause + vis.play + vis.retry > 0.5;
+    act.style.background = inside && hasButton ? C.hover : 'transparent';
+    for (const [k, el] of Object.entries(icons)) {
+      const v = clamp(vis[k], 0, 1.2);
+      el.style.opacity = clamp(v);
+      el.style.transform = `scale(${0.6 + 0.4 * v})`;
+      el.style.color = k === 'retry' ? C.danger : k === 'play' ? C.accent : C.muted;
+    }
+  }
+
+  // The files under the cursor while dragging.
+  let dv = 0, dd = null;
+  for (const d of DRAGS) {
+    const v = Math.min(seg(t, d.from, d.from + 0.01), 1 - seg(t, d.drop, d.drop + 0.22));
+    if (v > 0) { dv = v; dd = d; }
+  }
+  if (dd) {
+    if (drag.dataset.k !== String(dd.drop)) {
+      drag.dataset.k = String(dd.drop);
+      const rot = [-9, 5, -2];
+      drag.innerHTML = dd.files.map((f, i) => `<div class="tile" style="left:${14 + i * 4}px;top:${14 + i * 2}px;transform:rotate(${rot[i]}deg)">${T[f]('d-' + f + i)}</div>`).join('') + `<div id="badge" style="left:${58 + dd.files.length * 4}px;top:4px">${dd.count}</div>`;
+    }
+    const shrink = seg(t, dd.drop, dd.drop + 0.22);
+    drag.style.opacity = dv;
+    drag.style.transform = `translate(${c.x}px, ${c.y}px) scale(${1 - 0.35 * out(shrink)})`;
+  } else drag.style.opacity = 0;
+}
+
+window.LOOP = LOOP;
+window.render = render;
+if (!navigator.webdriver) {
+  const t0 = performance.now();
+  const tick = () => { render((performance.now() - t0) / 1000); requestAnimationFrame(tick); };
+  document.fonts.ready.then(tick);
+}
+</script>
+</body>
+</html>

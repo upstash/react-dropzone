@@ -56,6 +56,8 @@ export function UploadRow<R>({ upload: u, onRemove }: { upload: DropzoneUpload<R
   const settled = u.status === 'done' || u.status === 'error' || u.status === 'canceled';
   // An image type the browser cannot draw (HEIC, TIFF) shows the file icon, not a broken image.
   const [undrawable, setUndrawable] = useState(false);
+  // All bytes are sent while the route confirms; percent holds at 99 until done, so show it full.
+  const percent = u.status === 'finishing' ? 100 : u.percent;
 
   return (
     <li className="flex items-center gap-3 px-3 py-2.5">
@@ -73,10 +75,10 @@ export function UploadRow<R>({ upload: u, onRemove }: { upload: DropzoneUpload<R
             <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
               <div
                 className={`h-full rounded-full transition-[width] duration-200 ${u.status === 'paused' ? 'bg-amber-500' : 'bg-emerald-500'}`}
-                style={{ width: `${u.percent}%` }}
+                style={{ width: `${percent}%` }}
               />
             </div>
-            <span className="w-16 text-right text-xs tabular-nums text-zinc-500">{u.stalled ? 'Retrying' : u.status === 'uploading' ? `${u.percent}%` : STATUS[u.status]}</span>
+            <span className="w-16 text-right text-xs tabular-nums text-zinc-500">{u.stalled ? 'Retrying' : u.status === 'uploading' || u.status === 'finishing' ? `${percent}%` : STATUS[u.status]}</span>
           </div>
         ) : (
           <p className={`mt-0.5 truncate text-xs ${failed ? 'text-red-600 dark:text-red-400' : 'text-zinc-500'}`} title={failed ? u.error.message : undefined}>

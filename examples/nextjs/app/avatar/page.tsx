@@ -10,12 +10,12 @@ export default function AvatarPage() {
   return (
     <section className="flex flex-col gap-4">
       <h2 className="font-medium">Avatar</h2>
-      <div className="flex items-start gap-5">
+      <div className="flex items-start gap-6">
         <div className="size-24 shrink-0 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
           {avatar && <img src={avatar.url} alt="Your avatar" className="size-full object-cover" />}
         </div>
         <div className="flex-1">
-          <Dropzone zone={zone} label="Drop an image, or click to choose" compact />
+          <Dropzone zone={zone} label="Drop an image" compact />
         </div>
       </div>
     </section>

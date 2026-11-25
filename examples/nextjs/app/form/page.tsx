@@ -1,6 +1,6 @@
 'use client';
 import { useActionState, useEffect, useRef, useState } from 'react';
-import { Dropzone, formatBytes } from '@/components/dropzone';
+import { Dropzone, formatBytes, refusal } from '@/components/dropzone';
 import { useDropzone } from '@/lib/dropzone';
 import { savePost } from './actions';
 
@@ -12,7 +12,8 @@ export default function FormPage() {
   const form = useRef<HTMLFormElement>(null);
 
   const held = zone.uploads.filter((u) => u.status === 'idle').length;
-  const failed = zone.uploads.some((u) => u.status === 'error');
+  // Refused files clear themselves; only failed uploads hold the form.
+  const failed = zone.uploads.some((u) => u.status === 'error' && !refusal(u));
 
   // Submit once the uploads the button started have all landed.
   useEffect(() => {

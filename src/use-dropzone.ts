@@ -34,7 +34,23 @@ function localRecord(file: File, status: LocalRecord['status'], error?: BlobErro
   const base = { id, file, pause: no, resume: no, retry: no, cancel, loaded: 0, total: file.size, percent: 0, canPause: false, pending: false, stalled: false };
   const record = (status === 'error' ? { ...base, status, error } : { ...base, status }) as LocalRecord;
   LOCAL.add(record);
+  if (error) warnDev(error);
   return record;
+}
+
+/** Logs a refusal's hint in development, as @upstash/blob does for its own, since the page shows only the message. */
+function warnDev(e: BlobError): void {
+  if (!e.hint || !isDevelopment()) return;
+  console.warn(`[@upstash/react-dropzone] ${e.message}: ${e.hint}`);
+}
+
+function isDevelopment(): boolean {
+  // The literal process.env.NODE_ENV, so a bundler inlines it; with no bundler and no process, nothing is logged.
+  try {
+    return process.env.NODE_ENV === 'development';
+  } catch {
+    return false;
+  }
 }
 
 // Input types a user types text into.
@@ -64,6 +80,17 @@ function compose(theirs: ((e: any) => void) | undefined, ours: ((e: any) => void
   };
 }
 
+/**
+ * A sentence about a file, opening with its name when BlobError's sentence case leaves the name as
+ * it is ('cat.png is empty'), and after 'The file' when it would raise it ('notes' to 'Notes').
+ * The same rule as @upstash/blob's own messages.
+ */
+function aboutFile(name: string, rest: string): string {
+  if (!name) return `the file ${rest}`;
+  const sentence = `${name} ${rest}`;
+  return new BlobError('invalid_input', sentence).message.startsWith(name) ? sentence : `the file ${sentence}`;
+}
+
 const asBlobError = (e: unknown): BlobError => (BlobError.is(e) ? e : new BlobError('invalid_input', { message: e instanceof Error ? e.message : String(e), cause: e }));
 
 async function validate(validator: Validator | undefined, file: File): Promise<BlobError | undefined> {
@@ -76,7 +103,7 @@ async function validate(validator: Validator | undefined, file: File): Promise<B
   }
   if (result === null || result === undefined || result === true) return undefined;
   if (BlobError.is(result)) return result;
-  if (result === false) return new BlobError('invalid_input', { message: 'not accepted' });
+  if (result === false) return new BlobError('invalid_input', { message: aboutFile(file.name, 'was not accepted'), hint: 'the validator returned false' });
   if (typeof result === 'string') return new BlobError('invalid_input', { message: result });
   const list = Array.isArray(result) ? result : [result];
   if (list.length === 0) return undefined;
@@ -86,14 +113,15 @@ async function validate(validator: Validator | undefined, file: File): Promise<B
 
 /** What the route would refuse, refused on the drop: an unreadable entry, an empty file, the type, the size. */
 function refusal(file: File, constraints: { contentTypes?: readonly string[]; maxSize?: number } | undefined): BlobError | undefined {
-  if (UNREADABLE.has(file)) return new BlobError('invalid_input', { message: `could not read ${file.name}`, cause: UNREADABLE.get(file) });
+  if (UNREADABLE.has(file)) return new BlobError('invalid_input', { message: aboutFile(file.name, 'could not be read'), cause: UNREADABLE.get(file) });
   // The route refuses an empty file whatever its limits, so this one needs no answer from its GET.
-  if (file.size === 0) return new BlobError('empty_body', { message: 'the file is empty' });
+  if (file.size === 0) return new BlobError('empty_body', { message: aboutFile(file.name, 'is empty') });
   const contentTypes = constraints?.contentTypes;
   if (typeAllowed(file.type, contentTypes) === false) {
     return new BlobError('content_type_not_allowed', {
-      message: file.type ? `${file.type} is not allowed` : `the file has no type, and application/octet-stream is not allowed`,
-      hint: `allowed: ${contentTypes!.join(', ')}`,
+      // The person dropping it knows file types, not MIME types: those are on the hint for the developer.
+      message: aboutFile(file.name, 'is not a supported file type'),
+      hint: `${file.type || 'application/octet-stream'} is not in contentTypes: ${contentTypes!.join(', ')}`,
     });
   }
   const max = constraints?.maxSize;
@@ -101,7 +129,7 @@ function refusal(file: File, constraints: { contentTypes?: readonly string[]; ma
   // useUpload's own wording for a file over the limit, so a held file reads as a sent one does.
   const [s, l] = [formatBytes(file.size), formatBytes(max)];
   const over = s.replace('.0 ', ' ') !== l.replace('.0 ', ' ') ? `${s}, over the ${l} limit` : `${file.size.toLocaleString('en-US')} bytes, over the ${max.toLocaleString('en-US')} byte limit`;
-  return new BlobError('too_large', { message: `${file.name} is ${over}` });
+  return new BlobError('too_large', { message: aboutFile(file.name, `is ${over}`) });
 }
 
 /** An input as the route receives it, JSON, so files whose inputs read the same share one start. */
@@ -349,7 +377,10 @@ export function useDropzone(route: string, maybeOptions?: Options): DropzoneResu
       let error = checks[i];
       if (!error && (left <= 0 || one <= 0)) {
         // The limit that refused it: a list already full is maxFiles, a second file of this drop is `multiple`.
-        error = new BlobError('invalid_input', { message: one <= 0 && !full ? 'one file at a time' : `too many files, at most ${o.maxFiles}` });
+        error =
+          one <= 0 && !full
+            ? new BlobError('invalid_input', { message: 'Only one file can be uploaded here', hint: 'multiple is false' })
+            : new BlobError('invalid_input', { message: `You can upload up to ${o.maxFiles} ${o.maxFiles === 1 ? 'file' : 'files'}`, hint: `maxFiles is ${o.maxFiles}` });
       }
       if (error) records[i] = localRecord(file, 'error', error);
       else if (o.autoUpload === false) {

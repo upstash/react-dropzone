@@ -281,7 +281,7 @@ test('every refused file is a record in uploads, in drop order, with a code', as
   expect(z.current.uploads[1]!.error).toBeInstanceOf(BlobError);
   expect(z.current.uploads[3]!.error!.message).toBe('Bad name');
   // Refused files take no place: big.png does not count against maxFiles, d.png is the third.
-  expect(z.current.uploads[5]!.error!.message).toContain('at most 2');
+  expect(z.current.uploads[5]!.error!.message).toBe('You can upload up to 2 files');
   // Only the two accepted files ever reached the route.
   await until(() => z.current.blobs.length === 2, 'two done');
   expect(route.begins.map((b) => b.file.name)).toEqual(['a.png', 'c.png']);
@@ -795,8 +795,8 @@ test('a file with no type is refused, with a message that does not open with its
   await until(() => z.current.uploads.length === 2, 'two');
   const [bare, nope] = z.current.uploads;
   expect(bare!.error?.code).toBe('content_type_not_allowed');
-  expect(bare!.error?.message).not.toMatch(/^Noext/);
-  expect(bare!.error?.message).toContain('no type');
+  expect(bare!.error?.message).toBe('The file noext is not a supported file type');
+  expect(bare!.error?.hint).toContain('application/octet-stream');
   expect(nope!.error?.message).not.toMatch(/^Nope/);
 });
 
@@ -1055,12 +1055,12 @@ test('multiple: false with maxFiles: 1 and a full list names maxFiles as the rea
   await until(() => z.current.uploads[0]?.status === 'done', 'done');
   await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('b.png')]) }));
   await until(() => z.current.uploads.length === 2, 'two');
-  expect(z.current.uploads[1]!.error!.message).toContain('at most 1');
+  expect(z.current.uploads[1]!.error!.message).toBe('You can upload up to 1 file');
   // Two in one drop on an empty list: one at a time.
   await on(() => z.current.clear());
   await on(() => fire(z.root, 'drop', { dataTransfer: transfer([png('c.png'), png('d.png')]) }));
   await until(() => z.current.uploads.length === 2, 'two again');
-  expect(z.current.uploads[1]!.error!.message).toMatch(/one file at a time/i);
+  expect(z.current.uploads[1]!.error!.message).toBe('Only one file can be uploaded here');
 });
 
 /* ------------------------------------------------------------------ polish -- */
@@ -1090,7 +1090,7 @@ test('an empty file is refused on the drop, as the route would, and takes no max
     ['idle', undefined],
     ['idle', undefined],
   ]);
-  expect(z.current.uploads[0]!.error!.message).toBe('The file is empty');
+  expect(z.current.uploads[0]!.error!.message).toBe('empty.png is empty');
   expect(z.current.uploads[0]!.retry()).toBe(false);
   expect(onError).toHaveBeenCalledTimes(1);
   await on(() => z.current.startIdle());
@@ -1111,7 +1111,7 @@ test('an empty file is refused even before the route has served its limits, and 
   await on(() => fire(z.root, 'drop', { dataTransfer: transfer([new File([], 'empty', { type: 'image/png' }), png('a.png')]) }));
   await until(() => z.current.uploads.length === 2, 'two');
   expect(z.current.uploads[0]!.error?.code).toBe('empty_body');
-  expect(z.current.uploads[0]!.error?.message).not.toMatch(/^Empty /);
+  expect(z.current.uploads[0]!.error?.message).toBe('The file empty is empty');
   answer();
   await until(() => z.current.blobs.length === 1, 'a done');
   expect(route.begins.map((b) => b.file.name)).toEqual(['a.png']);

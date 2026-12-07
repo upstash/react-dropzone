@@ -79,7 +79,7 @@ export function refusal(u: DropzoneUpload<unknown>): string | undefined {
       return 'Empty file';
     case 'invalid_input':
       // maxFiles and `multiple: false` refuse with invalid_input; so does a validator.
-      return /too many files|one file at a time/.test(u.error.message) ? 'Too many files' : 'Not accepted';
+      return /^maxFiles |^multiple /.test(u.error.hint ?? '') ? 'Too many files' : 'Not accepted';
   }
   return undefined;
 }
@@ -108,7 +108,7 @@ function RefusedLine<R>({ files, onDismiss }: { files: DropzoneUpload<R>[]; onDi
     <div
       onMouseEnter={() => setHold(true)}
       onMouseLeave={() => setHold(false)}
-      title={files.map((u) => `${u.file.name}: ${u.error?.message}`).join('\n')}
+      title={[...new Set(files.map((u) => u.error?.message))].join('\n')}
       role="status"
       className={`mx-1 mt-2 flex items-center gap-2.5 rounded-xl bg-rose-50 py-1.5 pr-1.5 pl-3 text-sm transition-[opacity,translate] duration-500 starting:-translate-y-1 starting:opacity-0 dark:bg-rose-400/10 ${
         fading ? 'opacity-0' : ''

@@ -24,8 +24,8 @@ importers:
         specifier: 19.2.5
         version: 19.2.5(@types/react@19.2.18)
       '@upstash/blob':
-        specifier: 0.0.14
-        version: 0.0.14(react@19.2.8)
+        specifier: 0.0.16
+        version: 0.0.16(react@19.2.8)
       eslint:
         specifier: 10.9.0
         version: 10.9.0
@@ -537,8 +537,8 @@ packages:
     resolution: {integrity: sha512-YR65gGdGvTUAWLldC3xLOvOzamdGzB4A5/N8rehEaHs3Zvoe39BhgY+u0SPch1OvrVTfLcc55wsSgK2NcnTS/A==}
     engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0}
 
-  '@upstash/blob@0.0.14':
-    resolution: {integrity: sha512-ICktkqcFoerqwz/ke9eV/ieHggj9dGp9IjK+vffW8tR/n+8Eck3Yxb4U4B1qq60JoAs4SEGjn1Ea6hFrLgOCaw==}
+  '@upstash/blob@0.0.16':
+    resolution: {integrity: sha512-25klpu6OpzfAW+s8kjYT0Y18EyrlN2Ec2h2xjQbtTEX1hXNS2VXp7xtYM3KdAOh9hRwsOVkhze+Awd6UlcTZFw==}
     engines: {node: '>=20'}
     peerDependencies:
       react: '>=18'
@@ -1590,7 +1590,7 @@ snapshots:
       '@typescript-eslint/types': 8.68.0
       eslint-visitor-keys: 5.0.1
 
-  '@upstash/blob@0.0.14(react@19.2.8)':
+  '@upstash/blob@0.0.16(react@19.2.8)':
     optionalDependencies:
       react: 19.2.8
 

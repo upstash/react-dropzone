@@ -7,7 +7,7 @@
     "start": "next start"
   },
   "dependencies": {
-    "@upstash/blob": "^0.0.14",
+    "@upstash/blob": "^0.0.16",
     "@upstash/react-dropzone": "file:../..",
     "next": "^16.4.6",
     "react": "^19.2.8",

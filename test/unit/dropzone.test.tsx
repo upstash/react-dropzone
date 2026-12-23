@@ -93,8 +93,10 @@ async function flush(times = 3): Promise<void> {
   }
 }
 
+/** Waits on the clock: a count of flushes can finish before a test's own timers do. */
 async function until(check: () => boolean, what = 'condition'): Promise<void> {
-  for (let i = 0; i < 100; i++) {
+  const deadline = performance.now() + 2000;
+  while (performance.now() < deadline) {
     if (check()) return;
     await flush(1);
   }

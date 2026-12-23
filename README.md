@@ -277,7 +277,7 @@ Drag state and drops work anywhere on the page; the button opens the picker.
   the upload list does not also open the picker.
 - The package is marked `'use client'` and touches no browser global on import, so it is safe to
   import from files that also render on the server.
-- Requires React 18 or later and `@upstash/blob` 0.0.14 or later.
+- Requires React 18 or later and `@upstash/blob` 0.0.16 or later.
 
 ## License
 

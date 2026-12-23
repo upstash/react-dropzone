@@ -9,11 +9,11 @@ importers:
   .:
     dependencies:
       '@upstash/blob':
-        specifier: ^0.0.14
-        version: 0.0.14(react@19.3.1)
+        specifier: ^0.0.16
+        version: 0.0.16(react@19.3.1)
       '@upstash/react-dropzone':
         specifier: file:../..
-        version: file:../..(@upstash/blob@0.0.14(react@19.3.1))(react@19.3.1)
+        version: file:../..(@upstash/blob@0.0.16(react@19.3.1))(react@19.3.1)
       next:
         specifier: ^16.4.6
         version: 16.4.6(@types/node@24.19.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -393,8 +393,8 @@ packages:
   '@types/react@19.3.0':
     resolution: {integrity: sha512-N0rFCuH9YoxG9/m61l9MfpJKfmLOVU0em7ipIz6TRgSSkvReLB9vL85GB+yr8Bs5leqpvg96JSwF4ZS1s4viQg==}
 
-  '@upstash/blob@0.0.14':
-    resolution: {integrity: sha512-ICktkqcFoerqwz/ke9eV/ieHggj9dGp9IjK+vffW8tR/n+8Eck3Yxb4U4B1qq60JoAs4SEGjn1Ea6hFrLgOCaw==}
+  '@upstash/blob@0.0.16':
+    resolution: {integrity: sha512-25klpu6OpzfAW+s8kjYT0Y18EyrlN2Ec2h2xjQbtTEX1hXNS2VXp7xtYM3KdAOh9hRwsOVkhze+Awd6UlcTZFw==}
     engines: {node: '>=20'}
     peerDependencies:
       react: '>=18'
@@ -406,7 +406,7 @@ packages:
     resolution: {directory: ../.., type: directory}
     engines: {node: '>=20'}
     peerDependencies:
-      '@upstash/blob': '>=0.0.14'
+      '@upstash/blob': '>=0.0.16'
       react: '>=18'
 
   baseline-browser-mapping@2.11.36:
@@ -862,13 +862,13 @@ snapshots:
     dependencies:
       csstype: 3.2.3
 
-  '@upstash/blob@0.0.14(react@19.3.1)':
+  '@upstash/blob@0.0.16(react@19.3.1)':
     optionalDependencies:
       react: 19.3.1
 
-  '@upstash/react-dropzone@file:../..(@upstash/blob@0.0.14(react@19.3.1))(react@19.3.1)':
+  '@upstash/react-dropzone@file:../..(@upstash/blob@0.0.16(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@upstash/blob': 0.0.14(react@19.3.1)
+      '@upstash/blob': 0.0.16(react@19.3.1)
       react: 19.3.1
 
   baseline-browser-mapping@2.11.36: {}
